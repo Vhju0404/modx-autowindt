@@ -1,0 +1,15 @@
+# Dữ liệu tài khoản, mật khẩu, proxy, nhật ký cá nhân — TUYỆT ĐỐI KHÔNG COMMIT
+data/
+*.vault.key
+*.key
+*.log
+
+# Thư mục JRE nhúng (~130MB) — đóng gói kèm trong bản Release .ZIP qua pack_release.bat
+jre/
+
+# File build, backup & đóng gói phát hành
+release/
+*.zip
+*.exe
+*.exe~
+*.syso

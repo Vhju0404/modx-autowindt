@@ -1,0 +1,16 @@
+MOD X · H TEAM — AUTO WIN DOANH TRAI VIPPRO (SIEU NHE 1-JVM • NRO CHINH)
+========================================================================
+1. Giai nen (Extract All) toan bo thu muc ra o dia, chay ModX_HTeam_AutoWinDT.exe
+   de mo bang dieu khien QLTK (http://127.0.0.1:20285).
+2. Bam "+ Them Cap Acc / Nhap List":
+   - Ho tro ghep cap Acc Chinh + Acc Phu mo Doanh Trai (tk_chinh|tk_phu|matkhau|server|proxy).
+   - Khi Acc Chinh vao bang chua du 2 ngay hoac da thoat vao lai, Acc Phu tu dong mo trai.
+3. Qua Tab "2. Lua Chon 13 Chuc Nang Win DT" de bat/tat:
+   - Di 3 luot/ngay bang Ngoc, Doi Khien Nang Luong truoc Tang 4, Chuong Trung Uy Thep,
+     Bom Boss Xayda (map 54/59), Mua Capsule & The TDLT tu dong.
+   - Tu Ep Ngoc Rong (7 vien -> 1 vien sao cao hon) tai Ba Hat Mit & Giao Ngoc Rong
+     cho Acc GOM tai Dao Kame.
+4. Qua Tab "4. Luan Chuyen Goi Trang Bi" neu muon dung chung 1 set do chuyen tu dong
+   giua cac Acc Chinh cung Vu tru & He.
+5. Bam "BAT CHAY CUON CHIEU" de tool tu xoay vong chay het dan acc (0% CPU khi an,
+   bam nut Xem Live de xem va dieu khien man hinh game 25 FPS bat ky luc nao)!
