@@ -19,6 +19,7 @@ type JVMRunner struct {
 	mu       sync.Mutex
 	baseDir  string
 	port     int
+	goPort   int
 	pid      int
 	stopping bool
 }
@@ -27,6 +28,15 @@ func NewJVMRunner(baseDir string, port int) *JVMRunner {
 	return &JVMRunner{
 		baseDir: baseDir,
 		port:    port,
+		goPort:  20285,
+	}
+}
+
+func (r *JVMRunner) SetGoPort(p int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if p > 0 {
+		r.goPort = p
 	}
 }
 
@@ -102,6 +112,7 @@ func (r *JVMRunner) Start() error {
 		"--shim", filepath.Join(r.baseDir, "lib", "shim.jar"),
 		"--data", filepath.Join(r.baseDir, "data"),
 		"--port", strconv.Itoa(r.port),
+		"--go-port", strconv.Itoa(r.goPort),
 		"--size", "320x360",
 	}
 

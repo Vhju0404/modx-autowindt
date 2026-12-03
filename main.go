@@ -108,9 +108,6 @@ func main() {
 	defer launcher.ReleaseSingleInstance(hMutex)
 
 	app := NewApp(baseDir)
-	if err := app.Startup(); err != nil {
-		log.Printf("Cảnh báo khởi chạy JVM Runner: %v", err)
-	}
 
 	runtimeDir := filepath.Join(baseDir, "data")
 	_ = os.MkdirAll(runtimeDir, 0o755)
@@ -135,11 +132,11 @@ func main() {
 		}
 	}
 	if ln == nil {
-		app.Shutdown()
 		log.Fatalf("không thể mở cổng Web UI quanh 127.0.0.1:%d", preferredPort)
 	}
 	uiURL := fmt.Sprintf("http://127.0.0.1:%d", actualPort)
 	_ = os.WriteFile(urlFile, []byte(uiURL), 0o600)
+	app.SetGoPort(actualPort)
 
 	httpSrv := &http.Server{
 		Handler:           app.HTTPHandler(subFS, appIconBytes),
@@ -150,6 +147,10 @@ func main() {
 			log.Printf("HTTP UI server dừng: %v", err)
 		}
 	}()
+
+	if err := app.Startup(); err != nil {
+		log.Printf("Cảnh báo khởi chạy JVM Runner: %v", err)
+	}
 
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)

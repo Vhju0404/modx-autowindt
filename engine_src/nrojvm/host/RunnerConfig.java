@@ -59,6 +59,9 @@ public final class RunnerConfig {
         DEF.put("windt.f.giao", "0");
         DEF.put("windt.giao.ids", GIAO_DEF);
         DEF.put("windt.f.muacap", "1");
+        DEF.put("cap.on", "1");
+        DEF.put("cap.key", "");
+        DEF.put("cap.url", "");
     }
 
     private RunnerConfig() {}

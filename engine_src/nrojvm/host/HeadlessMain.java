@@ -13,6 +13,7 @@ public final class HeadlessMain {
         String shimPath = "lib/shim.jar";
         String dataPath = "data";
         int port = 20286;
+        int goPort = 20285;
         int w = 320;
         int h = 360;
 
@@ -22,6 +23,7 @@ public final class HeadlessMain {
             else if ("--shim".equals(a) && i + 1 < args.length) shimPath = args[++i];
             else if ("--data".equals(a) && i + 1 < args.length) dataPath = args[++i];
             else if ("--port".equals(a) && i + 1 < args.length) port = Integer.parseInt(args[++i]);
+            else if ("--go-port".equals(a) && i + 1 < args.length) goPort = Integer.parseInt(args[++i]);
             else if ("--size".equals(a) && i + 1 < args.length) {
                 String[] p = args[++i].split("x");
                 if (p.length == 2) {
@@ -46,7 +48,7 @@ public final class HeadlessMain {
         File dataDir = new File(dataPath).getAbsoluteFile();
         URL[] urls = new URL[]{shimFile.toURI().toURL(), nroFile.toURI().toURL()};
 
-        RunnerEngine engine = new RunnerEngine(dataDir, urls, "main.GameMidlet", w, h);
+        RunnerEngine engine = new RunnerEngine(dataDir, urls, "main.GameMidlet", w, h, goPort);
         RunnerServer server = new RunnerServer(engine, port);
         Runtime.getRuntime().addShutdownHook(new Thread(engine::shutdown, "windt-shutdown"));
         server.start();

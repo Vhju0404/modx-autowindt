@@ -32,6 +32,7 @@ public final class RunnerEngine {
     public final CampDispatch camp = new CampDispatch();
     public final GearPlan gear = new GearPlan();
     public final RunnerGom gom = new RunnerGom();
+    public final RunnerCaptcha captcha;
     public volatile boolean batchOn = false;
     public volatile String batchDay = "";
     public volatile String batchText = "";
@@ -42,12 +43,17 @@ public final class RunnerEngine {
     public final Set<String> held = ConcurrentHashMap.newKeySet();
 
     public RunnerEngine(File dataDir, URL[] gameUrls, String midletClass, int screenW, int screenH) {
+        this(dataDir, gameUrls, midletClass, screenW, screenH, 20285);
+    }
+
+    public RunnerEngine(File dataDir, URL[] gameUrls, String midletClass, int screenW, int screenH, int goPort) {
         this.dataDir = dataDir;
         this.sharedDir = new File(dataDir, "shared");
         this.gameUrls = gameUrls;
         this.midletClass = midletClass;
         this.screenW = screenW;
         this.screenH = screenH;
+        this.captcha = new RunnerCaptcha(goPort);
         this.dataDir.mkdirs();
         this.sharedDir.mkdirs();
         this.camp.onChainFail = this::onSubChainFail;
@@ -302,6 +308,7 @@ public final class RunnerEngine {
         a.props.put("nro.login.pass", c.pass != null ? c.pass : "");
         a.props.put("nro.login.server", String.valueOf(c.server));
         a.props.put("nro.notice.close", "1");
+        a.props.put("nro.cap.on", "0".equals(this.global.getOrDefault("cap.on", "1").trim()) ? "0" : "1");
         for (Map.Entry<String, String> e : c.cfg.entrySet()) {
             a.props.put("nro." + e.getKey(), e.getValue() != null ? e.getValue() : "");
         }
@@ -398,6 +405,7 @@ public final class RunnerEngine {
         }
         this.gom.tick(now, this.slots, this);
         RunnerBatch.tick(this, now);
+        this.captcha.tick(this, now);
     }
 
     private static final int[] RESTART_H = {0, 1, 2, 4, 6, 12, 24};
@@ -456,6 +464,7 @@ public final class RunnerEngine {
     }
 
     public void shutdown() {
+        this.captcha.shutdown();
         for (RunnerSlot s : this.slots) {
             if (s.running() || s.queued) stop(s, false);
         }

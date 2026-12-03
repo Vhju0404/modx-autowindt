@@ -130,6 +130,35 @@
         </div>
 
         <div class="features-grid">
+          <div class="feat-card" style="grid-column: 1 / -1;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;border-bottom:1px solid var(--border);padding-bottom:7px;">
+              <h3 style="border-bottom:none;padding-bottom:0;margin:0;">🔑 Tự Động Giải Captcha NRO (Dùng Chung Toàn Dàn Acc)</h3>
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <span id="lblCapStats" class="text-muted" style="font-size:12px;"></span>
+                <span id="lblCapStatus" style="font-size:12px;font-weight:700;"></span>
+                <button type="button" class="btn btn-sm btn-cyan" id="btnCheckCap" onclick="checkCaptchaKey()">🔍 Kiểm Tra Key</button>
+                <button type="button" class="btn btn-sm btn-primary" onclick="saveCaptchaConfig()">💾 Lưu Captcha</button>
+              </div>
+            </div>
+            <label class="feat-row">
+              <input type="checkbox" id="f_cap_on" checked />
+              <div>
+                <strong>Bật tự động giải Captcha khi acc gặp quái Captcha</strong>
+                <small>Chỉ cần dán API Key <code>ab_...</code> — để trống ô Link API sẽ tự gọi mặc định <code>https://antibug.online/api/solve-text</code> (nhập link khác để dùng server tùy chỉnh).</small>
+              </div>
+            </label>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+              <div class="feat-block">
+                <span>API Key Captcha (<code>ab_...</code>):</span>
+                <input type="text" id="f_cap_key" placeholder="Dán API Key Captcha (ab_...)" autocomplete="off" style="width:100%;" />
+              </div>
+              <div class="feat-block">
+                <span>Link API tùy chỉnh (để trống = mặc định antibug.online):</span>
+                <input type="text" id="f_cap_url" placeholder="Mặc định: https://antibug.online/api/solve-text" autocomplete="off" style="width:100%;" />
+              </div>
+            </div>
+          </div>
+
           <div class="feat-card">
             <h3>⚔️ 1. Chiến Đấu, Mở Trại & Qua Tầng</h3>
             <label class="feat-row">

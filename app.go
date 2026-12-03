@@ -51,6 +51,10 @@ func NewApp(baseDir string) *App {
 	}
 }
 
+func (a *App) SetGoPort(port int) {
+	a.jvm.SetGoPort(port)
+}
+
 func (a *App) Startup() error {
 	err := a.jvm.Start()
 	go a.autoTrimLoop()
@@ -117,6 +121,8 @@ func (a *App) HTTPHandler(staticFS fs.FS, iconBytes []byte) http.Handler {
 	})
 
 	mux.HandleFunc("/api/sys/export-nr", a.handleExportNR)
+	mux.HandleFunc("/api/captcha/check", a.handleCaptchaCheck)
+	mux.HandleFunc("/api/captcha/solve", a.handleCaptchaSolve)
 
 	mux.HandleFunc("/api/state", func(w http.ResponseWriter, r *http.Request) {
 		u := fmt.Sprintf("http://127.0.0.1:%d/api/state", a.runnerPort)

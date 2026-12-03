@@ -160,6 +160,15 @@ function renderTopMetrics() {
   btnOpt.textContent = optOn ? "🍃 Chế độ Siêu Nhẹ VPS: BẬT" : "🍃 Chế độ Siêu Nhẹ VPS: TẮT";
   btnOpt.className = optOn ? "btn btn-cyan" : "btn btn-outline";
 
+  const capStatsEl = document.getElementById("lblCapStats");
+  if (capStatsEl && appState.captcha) {
+    const c = appState.captcha;
+    const parts = [`Đã giải: ${c.right || 0} đúng`, `${c.wrong || 0} sai`];
+    if (c.errors) parts.push(`${c.errors} lỗi`);
+    if (c.lastNote) parts.push(c.lastNote);
+    capStatsEl.textContent = parts.join(" • ");
+  }
+
   populateServerSelect(appState.servers || []);
 }
 

@@ -32,6 +32,10 @@ function fillFeaturesForm(g) {
   setVal("f_ep_min", "windt.ep.min", "300");
   setChk("f_giao", "windt.f.giao");
   setVal("f_giao_ids", "windt.giao.ids", "20:100,19:100,18:100,17:100,16:100,15:100,14:100");
+  const capOnEl = document.getElementById("f_cap_on");
+  if (capOnEl) capOnEl.checked = g["cap.on"] !== "0";
+  setVal("f_cap_key", "cap.key", "");
+  setVal("f_cap_url", "cap.url", "");
 }
 
 async function saveFeaturesConfig(forceAll) {
@@ -63,6 +67,9 @@ async function saveFeaturesConfig(forceAll) {
     "windt.ep.min": v("f_ep_min"),
     "windt.f.giao": b("f_giao"),
     "windt.giao.ids": v("f_giao_ids"),
+    "cap.on": b("f_cap_on"),
+    "cap.key": v("f_cap_key"),
+    "cap.url": v("f_cap_url"),
     force_all: forceAll ? "1" : "0",
   };
   const r = await apiPost("/api/config/features", payload);
@@ -72,6 +79,63 @@ async function saveFeaturesConfig(forceAll) {
   }
   await pollState();
   alert(forceAll ? "Đã áp dụng cấu hình 13 chức năng cho toàn bộ Acc Chính!" : "Đã lưu cấu hình mặc định chung!");
+}
+
+async function saveCaptchaConfig(silent) {
+  const payload = {
+    "cap.on": document.getElementById("f_cap_on").checked ? "1" : "0",
+    "cap.key": document.getElementById("f_cap_key").value.trim(),
+    "cap.url": document.getElementById("f_cap_url").value.trim(),
+  };
+  const r = await apiPost("/api/config/features", payload);
+  if (!r || r.ok === false) {
+    if (!silent) alert((r && r.error) || "Không thể lưu cấu hình Captcha!");
+    return false;
+  }
+  await pollState();
+  if (!silent) {
+    const st = document.getElementById("lblCapStatus");
+    if (st) {
+      st.style.color = "var(--success)";
+      st.textContent = "✓ Đã lưu cấu hình Captcha";
+    }
+  }
+  return true;
+}
+
+async function checkCaptchaKey() {
+  const btn = document.getElementById("btnCheckCap");
+  const st = document.getElementById("lblCapStatus");
+  const rawUrl = document.getElementById("f_cap_url").value.trim();
+  const rawKey = document.getElementById("f_cap_key").value.trim();
+  if (btn) btn.disabled = true;
+  if (st) {
+    st.style.color = "var(--gold)";
+    st.textContent = "Đang kiểm tra...";
+  }
+  try {
+    await saveCaptchaConfig(true);
+    const res = await apiPost("/api/captcha/check", { url: rawUrl, api_key: rawKey });
+    if (!res || res.ok === false) {
+      if (st) {
+        st.style.color = "var(--danger)";
+        st.textContent = `✕ ${(res && res.error) || "Lỗi kiểm tra key"}`;
+      }
+      return;
+    }
+    const txt = res.detail ? `${res.message} · ${res.detail}` : (res.message || "Không rõ");
+    if (st) {
+      st.style.color = res.alive ? "var(--success)" : "var(--danger)";
+      st.textContent = `${res.alive ? "✓" : "✕"} ${txt}`;
+    }
+  } catch (err) {
+    if (st) {
+      st.style.color = "var(--danger)";
+      st.textContent = `✕ ${String(err)}`;
+    }
+  } finally {
+    if (btn) btn.disabled = false;
+  }
 }
 
 function resetDefaultVut() {

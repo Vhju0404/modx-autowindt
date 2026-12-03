@@ -221,12 +221,21 @@ public final class RunnerActions {
                 }
             }
         }
-        for (String gk : new String[]{"windt.threads", "windt.from", "windt.to", "windt.opt", "gap", "relaunch", "relaunchSec", "fps", "fpslevel", "gfx"}) {
+        boolean capChanged = false;
+        for (String gk : new String[]{"windt.threads", "windt.from", "windt.to", "windt.opt", "gap", "relaunch", "relaunchSec", "fps", "fpslevel", "gfx", "cap.on", "cap.key", "cap.url"}) {
             if (body.containsKey(gk)) {
                 eng.global.put(gk, body.get(gk));
+                if (gk.startsWith("cap.")) capChanged = true;
             }
         }
         eng.saveGlobal();
+        if (capChanged) {
+            eng.captcha.clearHold();
+            String capOnVal = "0".equals(eng.global.getOrDefault("cap.on", "1").trim()) ? "0" : "1";
+            for (RunnerSlot s : eng.slots) {
+                if (s.acc != null) s.acc.props.put("nro.cap.on", capOnVal);
+            }
+        }
         for (RunnerSlot s : eng.slots) {
             if (s.isSub() || s.isGom()) continue;
             if (!applyGlobal && !targetIds.contains(s.conf.id)) continue;
@@ -256,6 +265,7 @@ public final class RunnerActions {
         root.put("trims", Mem.trims);
         root.put("servers", Arrays.asList(AccConf.SERVERS));
         root.put("global", new LinkedHashMap<>(eng.global));
+        root.put("captcha", eng.captcha.snapshot());
 
         List<Map<String, Object>> accList = new ArrayList<>();
         long[] totalBalls = new long[7];
@@ -391,6 +401,8 @@ public final class RunnerActions {
                 String detail = !msg.isEmpty() ? msg : data;
                 return (detail.isEmpty() ? sw : (sw + ": " + detail)) + ft;
             }
+            String capNote = RunnerCaptcha.activeNote(s.s("cap"));
+            if (!capNote.isEmpty()) return "🔑 " + capNote + ft;
             if (!gearst.isEmpty()) return gearst + ft;
             if (!dtst.isEmpty()) return dtst + ft;
             if (!givest.isEmpty()) return givest + ft;
