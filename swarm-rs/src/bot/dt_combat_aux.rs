@@ -6,23 +6,23 @@
 //! - Target & skill readiness selectors.
 
 use crate::bot::combat_helper::{
-    compute_combat_stand_y, instant_blink_to, is_tdlt_blink_paused, should_hover_keep_nudge,
-    AIR_GLIDE_STEP_PX, HOVER_KEEP_PX,
+    compute_combat_stand_y, compute_flying_stand_x, instant_blink_to, is_tdlt_blink_paused,
+    should_hover_keep_nudge, AIR_GLIDE_STEP_PX, HOVER_KEEP_PX,
 };
 use crate::bot::dt_combat::DtCombatState;
 use crate::bot::dt_combat_sel::{
-    count_grapes_in_bag, find_bag_item_by_folded_name, find_grape_bag_slot,
-    find_skill_id, has_skill_tpl, is_low_stamina, is_wanted_camp_drop, pick_ready_basic,
-    pick_safe_heal_spot, skill_ready, GRAPE_TPLS,
+    can_use_camp_shield, count_grapes_in_bag, find_bag_item_by_folded_name, find_grape_bag_slot,
+    find_skill_id, has_skill_tpl, is_camp_mob_alive, is_low_stamina, is_wanted_camp_drop,
+    pick_ready_basic, pick_safe_heal_spot, skill_ready, GRAPE_TPLS,
 };
 use crate::bot::dt_config::{
-    camp_prev_map, camp_stage, find_capsule_slot, nav_step_to, WinDtConfig, GATE_MAP, SK_BOMB,
-    SK_HEAL, SK_SHIELD, SK_TTNL,
+    camp_prev_map, camp_stage, find_capsule_slot, nav_step_to, WinDtConfig, BULON_TPL, GATE_MAP,
+    SK_BOMB, SK_HEAL, SK_SHIELD, SK_TTNL,
 };
 use crate::bot::dt_gate::DtGateState;
 use crate::proto::codec::Packet;
 use crate::proto::tx;
-use crate::state::{OtherCharState, SessionState};
+use crate::state::{MobState, OtherCharState, SessionState};
 use crate::text::fold_vi;
 use crate::world::graph::MapGraph;
 use crate::world::shared::SharedWorld;
@@ -100,8 +100,9 @@ impl DtCombatState {
                 self.heal_done_ms = now_ms;
                 return false;
             }
-            // Cast Khiên Năng Lượng if available so we cannot die while walking/charging
+            // Cast Khiên Năng Lượng ONLY when a live Boss is present (never waste Shield on non-boss maps!)
             if !self.ttnl_charging
+                && can_use_camp_shield(st, boss.is_some(), false)
                 && has_skill_tpl(st, world, SK_SHIELD)
                 && !st.has_energy_shield(now_ms)
                 && skill_ready(st, world, SK_SHIELD, now_ms)
@@ -691,5 +692,89 @@ impl DtCombatState {
             );
         }
         move_toward(st, nx, ny, 96, exact, now_ms, &mut self.last_move_ms, out)
+    }
+
+    /// 2-stage zero-damage detector mirroring `ModTrain.probe` + `ModDoanhTrai.campGhost`.
+    pub(crate) fn probe_camp_mob(
+        &mut self,
+        st: &mut SessionState,
+        mob: &MobState,
+        tpl_id: i8,
+        is_fly: bool,
+        now_ms: i64,
+        out: &mut Vec<Packet>,
+    ) {
+        if now_ms < self.probe_pause_until_ms || st.hp <= 0 || (st.max_stamina > 0 && st.stamina <= 5) {
+            return;
+        }
+        if self.probe_mob_id != Some(mob.mob_id) || mob.hp < self.probe_mob_hp {
+            if self.probe_mob_id == Some(mob.mob_id) && mob.hp < self.probe_mob_hp {
+                self.real_hit_ms = now_ms;
+                self.camp_moved_mobs.remove(&mob.mob_id);
+            }
+            self.probe_mob_id = Some(mob.mob_id);
+            self.probe_mob_hp = mob.hp;
+            self.probe_since_ms = now_ms;
+            self.probe_hits = 1;
+            return;
+        }
+        if mob.hp > self.probe_mob_hp {
+            self.probe_mob_hp = mob.hp;
+        }
+        self.probe_hits = self.probe_hits.saturating_add(1);
+        if self.probe_hits < 8 || now_ms - self.probe_since_ms < 6_000 {
+            return;
+        }
+        if self.camp_moved_mobs.insert(mob.mob_id) {
+            out.push(tx::select_skill(tpl_id as i16));
+            st.selected_skill_tpl = tpl_id as i16;
+            let pxw = st.map_grid.as_ref().map(|g| g.pxw()).unwrap_or(1600);
+            let rx = if is_fly { compute_flying_stand_x(st.cx, mob.x, pxw, true) } else { mob.x };
+            self.move_camp_to(st, rx, mob.y, is_fly, true, now_ms, out);
+            self.probe_since_ms = now_ms;
+            self.probe_hits = 0;
+            return;
+        }
+        self.probe_mob_id = None;
+        self.probe_hits = 0;
+        if self.ghost_mark_a_ms > 0
+            && now_ms - self.ghost_mark_a_ms < 60_000
+            && now_ms - self.ghost_mark_b_ms < 60_000
+            && self.real_hit_ms < self.ghost_mark_a_ms
+        {
+            self.ghost_mobs.clear();
+            self.camp_moved_mobs.clear();
+            self.probe_pause_until_ms = now_ms + 120_000;
+            return;
+        }
+        self.ghost_mark_a_ms = self.ghost_mark_b_ms;
+        self.ghost_mark_b_ms = now_ms;
+        self.ghost_mobs.insert(mob.mob_id, now_ms + 30_000);
+        self.camp_moved_mobs.remove(&mob.mob_id);
+    }
+
+    pub(crate) fn track_bulon_ghost(
+        &mut self,
+        mob: &MobState,
+        st: &SessionState,
+        world: &SharedWorld,
+        now_ms: i64,
+    ) {
+        if mob.mob_id != self.bulon_id || mob.hp != self.bulon_hp {
+            self.bulon_id = mob.mob_id;
+            self.bulon_hp = mob.hp;
+            self.bulon_since_ms = now_ms;
+            return;
+        }
+        if now_ms - self.bulon_since_ms >= 6_000 {
+            let has_other_bulon = st.mobs.iter().any(|m| {
+                m.template_id == BULON_TPL
+                    && m.mob_id != mob.mob_id
+                    && is_camp_mob_alive(m, &self.ghost_mobs, world, now_ms)
+            });
+            if has_other_bulon {
+                self.ghost_mobs.insert(mob.mob_id, now_ms + 30_000);
+            }
+        }
     }
 }

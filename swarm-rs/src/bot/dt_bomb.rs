@@ -11,7 +11,8 @@ use crate::bot::dt_combat::DtCombatState;
 use crate::bot::dt_combat_sel::{
     can_bomb_boss_map, can_xayda_bomb, find_camp_boss, find_skill_id, floor4_bomb_wait_secs,
     has_any_map57_robot_entity, has_skill_tpl, is_boss_bomb_map, is_camp_mob_alive,
-    is_pre_boss_bomb_map, skill_dx, skill_ready,
+    is_pre_boss_bomb_map, nearest_non_bulon_mob, pick_safe_heal_spot, skill_cd_left_secs,
+    skill_dx, skill_mana_cost, skill_mp_ok, skill_ready,
 };
 use crate::bot::dt_config::{
     camp_map_name, camp_next_map, camp_stage, WinDtConfig, BULON_TPL, CAMP_LAST, SK_BOMB,
@@ -19,8 +20,33 @@ use crate::bot::dt_config::{
 };
 use crate::proto::codec::Packet;
 use crate::proto::tx;
-use crate::state::SessionState;
+use crate::state::{OtherCharState, SessionState};
 use crate::world::shared::SharedWorld;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum InMapBombWait {
+    ProceedBoss,
+    ClearMobsFirst,
+    HandledWait,
+}
+
+/// SSOT: true when Xayda already has Khiên active OR can cast `SK_SHIELD` at the Boss without
+/// starving `SK_BOMB` (`50% KI`): `lv2..lv7` (`<=48% KI`) always leave `>=52% KI`, while `lv1`
+/// (`51% KI`) requires a Bean or ready `SK_TTNL` to refill `>=50% KI` under Shield.
+pub(crate) fn can_cast_bomb_shield(st: &SessionState, world: &SharedWorld, now_ms: i64) -> bool {
+    if st.has_energy_shield(now_ms) {
+        return true;
+    }
+    if !skill_ready(st, world, SK_SHIELD, now_ms) {
+        return false;
+    }
+    let shield_mp = skill_mana_cost(st, world, SK_SHIELD);
+    let bomb_mp = skill_mana_cost(st, world, SK_BOMB);
+    let leaves_bomb_mp = st.mp.saturating_sub(shield_mp) >= bomb_mp;
+    let can_refill_ki = st.find_bean_template_id(world).is_some()
+        || (has_skill_tpl(st, world, SK_TTNL) && skill_ready(st, world, SK_TTNL, now_ms));
+    leaves_bomb_mp || can_refill_ki
+}
 
 impl DtCombatState {
     /// Pre-boss-room Bomb CD & HP/KI top-up gate across all 5 boss approaches (`58->59`, `61->62`, `62->55`, `56->54`, `54->57`).
@@ -37,9 +63,9 @@ impl DtCombatState {
         let Some(next_map) = camp_next_map(st.map_id) else {
             return false;
         };
-        // Skip pre-boss Bomb CD wait when sprinting back through ALREADY-REACHED or ALREADY-BOMBED rooms!
-        // Saves 6-8+ minutes per run after dying from Boss Bombs and rejoining from home!
-        if camp_stage(next_map) <= self.max_stage_reached || self.bombed_maps_this_run.contains(&next_map) {
+        // Skip pre-boss Bomb CD wait ONLY if we ALREADY progressed PAST next_map (`stage < max_stage_reached`)
+        // OR we ALREADY successfully bombed next_map this run (`bombed_maps_this_run.contains(&next_map)`)!
+        if camp_stage(next_map) < self.max_stage_reached || self.bombed_maps_this_run.contains(&next_map) {
             if self.ttnl_charging {
                 self.stop_ttnl(st, now_ms, out);
             }
@@ -141,10 +167,75 @@ impl DtCombatState {
         true
     }
 
+    /// In-map Bomb cooldown coordinator for Boss rooms (`59 / 62 / 55 / 54`):
+    /// - If `SK_BOMB` is cooling down and regular non-Bulon mobs remain (e.g. Map `62` Trung Úy Xanh Lơ):
+    ///   clear regular mobs FIRST while Bomb cools down (zero wasted time!).
+    /// - Once regular mobs are cleared (or on Map `54` Ninja Áo Tím with 0 mobs): wait safely at farthest
+    ///   floor edge from Boss until Bomb is off CD -> teleport straight to Boss -> Khiên -> 1-shot Bomb!
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn tick_in_map_boss_bomb_wait(
+        &mut self,
+        st: &mut SessionState,
+        cfg: &WinDtConfig,
+        boss: &OtherCharState,
+        world: &SharedWorld,
+        now_ms: i64,
+        out: &mut Vec<Packet>,
+        status_out: &mut String,
+    ) -> InMapBombWait {
+        if !matches!(st.map_id, 59 | 62 | 55 | 54)
+            || !cfg.bomb_boss
+            || st.gender != 2
+            || self.bombed_map_done == st.map_id
+            || !has_skill_tpl(st, world, SK_BOMB)
+            || can_xayda_bomb(st, cfg, world, now_ms)
+        {
+            return InMapBombWait::ProceedBoss;
+        }
+        let cd_left = skill_cd_left_secs(st, world, SK_BOMB, now_ms);
+        if cd_left <= 0 {
+            return InMapBombWait::ProceedBoss;
+        }
+        let reserve = if st.map_id == 54 { 180 } else { 120 };
+        if let Some(camp_left) = st.camp_timer_left_secs(now_ms) {
+            if camp_left <= cd_left + reserve {
+                return InMapBombWait::ProceedBoss;
+            }
+        }
+        // On Map 62 / 59 / 55, clear regular non-Bulon mobs FIRST while Bomb cools down!
+        if nearest_non_bulon_mob(st, &self.ghost_mobs, world, now_ms).is_some() {
+            return InMapBombWait::ClearMobsFirst;
+        }
+        // Without TĐLT on Map 54 when Ninja is already within melee range, fight normally rather than walking into Ninja
+        if st.map_id == 54 && !st.can_auto_play && (st.cx - boss.x).abs() <= 220 {
+            return InMapBombWait::ProceedBoss;
+        }
+        let (safe_x, safe_y) = pick_safe_heal_spot(st, Some(boss), &self.ghost_mobs, world, now_ms);
+        let too_close_to_boss = (st.cx - boss.x).abs() < 260;
+        if too_close_to_boss || (st.cx - safe_x).abs() > 64 || (st.cy - safe_y).abs() > 64 {
+            self.stop_ttnl(st, now_ms, out);
+            self.move_camp_to(st, safe_x, safe_y, false, false, now_ms, out);
+        } else if st.hp_percent() < 85 || st.mp_percent() < 90 {
+            let floor_y = st
+                .map_grid
+                .as_ref()
+                .map(|g| g.find_floor_y(&st.tile_types, st.cx, st.cy))
+                .unwrap_or(st.cy);
+            if st.cy < floor_y - 12 {
+                self.move_camp_to(st, st.cx, floor_y, false, false, now_ms, out);
+            } else {
+                self.tick_ttnl_charge(st, world, now_ms, out);
+            }
+        } else if self.ttnl_charging {
+            self.stop_ttnl(st, now_ms, out);
+        }
+        *status_out = format!("Chờ hồi Bom ({}s) để 1-hit {}...", cd_left, boss.name);
+        InMapBombWait::HandledWait
+    }
+
     /// Map 57 (`CAMP_LAST`) pre-drop staging: on first visit BEFORE Robots drop into `st.others`,
-    /// hold at `(220, 312)` (inside Lv1 `200px` blast radius of all 4 Robots at `300..336`, yet `80px`
-    /// clear of instant melee fists) with `SK_BOMB` pre-selected so `sub=7` fires the exact drop tick!
-    /// Never stalls on visit #2 after Robots are already dead (`bombed_maps_this_run.contains(&57)`).
+    /// hold at `(220, 312)` (or `(300, 312)` with Khiên ready!) with `SK_BOMB` pre-selected — do NOT
+    /// burn Khiên early before Robots appear; Step 4 activates Khiên right as Robots drop!
     pub(crate) fn tick_map57_bomb_stage(
         &mut self,
         st: &mut SessionState,
@@ -158,8 +249,6 @@ impl DtCombatState {
         if st.map_id != CAMP_LAST || surrender_seen {
             return false;
         }
-        // If we re-enter Map 57 and living Robots are STILL there while Bomb is on CD,
-        // clear CAMP_LAST from bombed_maps_this_run so if we die, Map 54 waits for Bomb #2!
         if has_any_map57_robot_entity(st) {
             if !can_xayda_bomb(st, cfg, world, now_ms) {
                 self.bombed_maps_this_run.remove(&CAMP_LAST);
@@ -172,18 +261,19 @@ impl DtCombatState {
         {
             return false;
         }
-        if !st.has_energy_shield(now_ms) && skill_ready(st, world, SK_SHIELD, now_ms) {
-            self.cast_no_focus(st, world, SK_SHIELD, 9, now_ms, out);
-        } else if find_skill_id(st, world, SK_BOMB).is_some()
-            && st.selected_skill_tpl != SK_BOMB as i16
-        {
+        if find_skill_id(st, world, SK_BOMB).is_some() && st.selected_skill_tpl != SK_BOMB as i16 {
             out.push(tx::select_skill(SK_BOMB as i16));
             st.selected_skill_tpl = SK_BOMB as i16;
         }
-        if (st.cx - 220).abs() > 32 || (st.cy - 312).abs() > 36 {
-            self.move_camp_to(st, 220, 312, false, true, now_ms, out);
+        let stage_x: i16 = if can_cast_bomb_shield(st, world, now_ms) {
+            300
+        } else {
+            220
+        };
+        if (st.cx - stage_x).abs() > 32 || (st.cy - 312).abs() > 36 {
+            self.move_camp_to(st, stage_x, 312, false, true, now_ms, out);
         }
-        *status_out = "Tầng 4: đón sẵn tại (220,312) — chờ Robot rơi để Bom 1 phát!".into();
+        *status_out = format!("Tầng 4: đón sẵn tại ({},312) — chờ Robot rơi để Bom 1 phát!", stage_x);
         true
     }
 
@@ -199,30 +289,29 @@ impl DtCombatState {
             self.bomb_step = 0;
             return;
         }
-        let min_hp = if st.has_energy_shield(now_ms) { 65 } else { 80 };
+        let shield_available = can_cast_bomb_shield(st, world, now_ms);
+        let min_hp = if shield_available { 65 } else { 80 };
         let boss_hp = find_camp_boss(st).map(|b| b.hp).unwrap_or(0);
         let hp_enough = st.hp_percent() >= min_hp || (boss_hp > 0 && st.hp >= boss_hp.saturating_mul(13) / 10);
+        let mp_enough = skill_mp_ok(st, world, SK_BOMB);
         match self.bomb_step {
             1 => {
-                if !st.has_energy_shield(now_ms) && skill_ready(st, world, SK_SHIELD, now_ms) {
-                    self.cast_no_focus(st, world, SK_SHIELD, 9, now_ms, out);
-                } else if find_skill_id(st, world, SK_BOMB).is_some()
+                // Pre-select SK_BOMB FIRST (NEVER burn Khiên at entrance door before teleporting to Boss!).
+                if find_skill_id(st, world, SK_BOMB).is_some()
                     && st.selected_skill_tpl != SK_BOMB as i16
                 {
-                    // Pre-select SK_BOMB on tick 1 so server registers active skill BEFORE sub=7 arrives!
                     out.push(tx::select_skill(SK_BOMB as i16));
                     st.selected_skill_tpl = SK_BOMB as i16;
                 }
                 self.bomb_step = 2;
                 self.bomb_step_ms = now_ms;
-                *status_out = "Bom Boss: chuẩn bị Tự Phát Nổ...".into();
+                *status_out = "Bom Boss: chuẩn bị dịch chuyển thẳng tới Boss...".into();
             }
             2 => {
-                if hp_enough && st.mp_percent() >= 60 {
-                    // Proceed straight to Step 4 (on Map 57 door entry, Step 4 takes 1 fast step to Robot spawn center (300,312) -> Step 5!).
+                if hp_enough && mp_enough {
                     self.bomb_step = 4;
                     self.bomb_step_ms = now_ms;
-                    *status_out = "Bom Boss: vào vị trí gồng Tự Phát Nổ...".into();
+                    *status_out = "Bom Boss: dịch chuyển thẳng tới tâm Boss...".into();
                     return;
                 }
                 if !self.ttnl_charging && has_skill_tpl(st, world, SK_TTNL) && skill_ready(st, world, SK_TTNL, now_ms) {
@@ -232,18 +321,17 @@ impl DtCombatState {
                     *status_out = format!("Bom Boss: nạp HP {}% / KI {}%...", st.hp_percent(), st.mp_percent());
                     return;
                 }
-                // TTNL is on cooldown — NEVER sit frozen in Step 3 getting beaten to death!
-                if boss_hp > 0 && st.hp >= boss_hp && st.mp_percent() >= 60 {
+                if boss_hp > 0 && st.hp >= boss_hp && mp_enough {
                     self.bomb_step = 4;
                     self.bomb_step_ms = now_ms;
                     *status_out = "Bom Boss: máu đủ diệt Boss -> áp sát nổ ngay!".into();
                 } else {
                     self.bomb_step = 0;
-                    *status_out = "Bom Boss: TTNL đang hồi & máu yếu -> lui hồi phục trước!".into();
+                    *status_out = "Bom Boss: TTNL đang hồi & máu/KI yếu -> lui hồi phục trước!".into();
                 }
             }
             3 => {
-                if (hp_enough && st.mp_percent() >= 60) || now_ms - self.bomb_step_ms >= 15_000 {
+                if (hp_enough && mp_enough) || now_ms - self.bomb_step_ms >= 15_000 {
                     self.stop_ttnl(st, now_ms, out);
                     if find_skill_id(st, world, SK_BOMB).is_some() && st.selected_skill_tpl != SK_BOMB as i16 {
                         out.push(tx::select_skill(SK_BOMB as i16));
@@ -254,7 +342,6 @@ impl DtCombatState {
                 } else if self.ttnl_charging {
                     self.tick_ttnl_charge(st, world, now_ms, out);
                 } else {
-                    // TTNL got interrupted / stopped while HP still low -> abort so smart heal takes over safely!
                     self.bomb_step = 0;
                     *status_out = "Bom Boss: TTNL bị ngắt -> lui hồi máu an toàn!".into();
                     return;
@@ -266,17 +353,8 @@ impl DtCombatState {
                     *status_out = "Bom Boss: chuẩn bị gồng Tự Phát Nổ...".into();
                     return;
                 }
-                // Ensure SK_BOMB is pre-selected even if Step 1 cast Khiên Năng Lượng instead!
-                if find_skill_id(st, world, SK_BOMB).is_some()
-                    && st.selected_skill_tpl != SK_BOMB as i16
-                {
-                    out.push(tx::select_skill(SK_BOMB as i16));
-                    st.selected_skill_tpl = SK_BOMB as i16;
-                }
+                // 4a. Teleport / step straight onto Boss / blast center FIRST!
                 if st.map_id == CAMP_LAST {
-                    // On Map 57, target centroid of ALL living Robot entities (including type_pk=0 drop!).
-                    // Without Khiên, offset -84px (~220,312): deep inside Lv1 200px blast radius of ALL 4 Robots
-                    // (300..336) while avoiding instant 60K/s melee drain during the 2.5s charge!
                     let robots: Vec<(i16, i16)> = st
                         .others
                         .iter()
@@ -295,7 +373,7 @@ impl DtCombatState {
                         let sy: i32 = robots.iter().map(|p| p.1 as i32).sum();
                         ((sx / robots.len() as i32) as i16, (sy / robots.len() as i32) as i16)
                     };
-                    let desired_x = if st.has_energy_shield(now_ms) {
+                    let desired_x = if shield_available {
                         cx_avg
                     } else {
                         (cx_avg - 84).clamp(160, 1400)
@@ -309,12 +387,10 @@ impl DtCombatState {
                         && now_ms - self.bomb_step_ms < 800
                     {
                         self.move_camp_to(st, desired_x, b_floor, false, true, now_ms, out);
-                        *status_out = format!("Bom Tầng 4: vào tầm nổ ({},{})...", desired_x, b_floor);
+                        *status_out = format!("Bom Tầng 4: dịch chuyển vào tâm ({},{})...", desired_x, b_floor);
                         return;
                     }
                 } else if let Some(boss) = find_camp_boss(st) {
-                    // Map 59: center between Trung Úy Trắng and any nearby alive Bulons (#22) so ONE blast
-                    // clears both Bulons AND Trung Úy Trắng together; other bosses snap directly under boss.x!
                     let target_x = if st.map_id == 59 {
                         let mut sum_x = boss.x as i32;
                         let mut cnt = 1i32;
@@ -339,13 +415,45 @@ impl DtCombatState {
                     if (st.cx - target_x).abs() > 28 || (st.cy - b_floor).abs() > 48 {
                         self.move_camp_to(st, target_x, b_floor, false, true, now_ms, out);
                         if now_ms - self.bomb_step_ms < 4_000 {
-                            *status_out = format!("Bom Boss: áp sát tâm {}...", boss.name);
+                            *status_out = format!("Bom Boss: dịch chuyển thẳng tới {}...", boss.name);
                             return;
                         }
                     }
                 }
-                // Pre-bomb attack-silence settle (3.0s since last attack_mob/attack_char):
-                // 0ms delay on fresh boss rooms; pauses cleanly when transitioning out of melee/chuong!
+                // 4b. NOW standing right on Boss: activate Khiên Năng Lượng (`SK_SHIELD = 19`) if ready & KI-safe!
+                if !st.has_energy_shield(now_ms) && can_cast_bomb_shield(st, world, now_ms) {
+                    self.cast_no_focus(st, world, SK_SHIELD, 9, now_ms, out);
+                    self.bomb_step_ms = now_ms + 300; // 300ms settle so server registers Shield before SK_BOMB!
+                    *status_out = "Bom Boss: bật Khiên tại tâm Boss -> chuẩn bị nổ...".into();
+                    return;
+                }
+                // 4c. Post-Khiên lv1 KI recovery (if 51% Shield dropped KI to 49% < 50% Bomb requirement)
+                if !skill_mp_ok(st, world, SK_BOMB) {
+                    if let Some(bean_tpl) = st.find_bean_template_id(world) {
+                        if now_ms - self.last_bean_ms >= 2_500 {
+                            out.push(tx::use_item(0, 1, -1, bean_tpl));
+                            self.last_bean_ms = now_ms;
+                            self.bomb_step_ms = now_ms + 250;
+                            *status_out = "Bom Boss: ăn Đậu nạp KI dưới Khiên rồi nổ...".into();
+                            return;
+                        }
+                    }
+                    if has_skill_tpl(st, world, SK_TTNL) && skill_ready(st, world, SK_TTNL, now_ms) {
+                        self.tick_ttnl_charge(st, world, now_ms, out);
+                        self.bomb_step = 3;
+                        self.bomb_step_ms = now_ms;
+                        *status_out = "Bom Boss: nạp nhanh KI dưới Khiên rồi nổ...".into();
+                        return;
+                    }
+                }
+                // Ensure SK_BOMB is cleanly selected right before sub=7
+                if find_skill_id(st, world, SK_BOMB).is_some()
+                    && st.selected_skill_tpl != SK_BOMB as i16
+                {
+                    out.push(tx::select_skill(SK_BOMB as i16));
+                    st.selected_skill_tpl = SK_BOMB as i16;
+                }
+                // 4d. Pre-bomb attack-silence settle (3.0s since last attack_mob/attack_char; 0ms on fresh room!)
                 const PRE_BOMB_ATTACK_SETTLE_MS: i64 = 3_000;
                 if self.last_hit_ms > 0 && now_ms - self.last_hit_ms < PRE_BOMB_ATTACK_SETTLE_MS {
                     let left_ms = (self.last_hit_ms + PRE_BOMB_ATTACK_SETTLE_MS - now_ms).max(0);

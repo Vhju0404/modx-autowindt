@@ -690,8 +690,9 @@ fn bomb_targets_only_proven_oneshot_boss_maps_and_skips_rejoin_waits() {
     let mut combat = DtCombatState::default();
     let mut out = Vec::new();
     let mut status = String::new();
-    // After reaching stage 6 (Map 62), walking back through Map 61 must NOT wait for Bomb CD!
+    // After bombing Map 62 (stage 6), walking back through Map 61 must NOT wait for Bomb CD!
     combat.max_stage_reached = 6;
+    combat.bombed_maps_this_run.insert(62);
     st.map_id = 61;
     assert!(
         !combat.tick_pre_boss_bomb_gate(&mut st, &cfg, &world, 80_000, &mut out, &mut status),

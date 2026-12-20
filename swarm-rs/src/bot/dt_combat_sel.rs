@@ -233,6 +233,19 @@ pub fn nearest_camp_mob(
         .cloned()
 }
 
+pub fn nearest_non_bulon_mob(
+    st: &SessionState,
+    ghosts: &HashMap<u8, i64>,
+    world: &SharedWorld,
+    now_ms: i64,
+) -> Option<MobState> {
+    st.mobs
+        .iter()
+        .filter(|m| m.template_id != BULON_TPL && is_camp_mob_alive(m, ghosts, world, now_ms))
+        .min_by_key(|m| (m.x - st.cx).abs() + (m.y - st.cy).abs())
+        .cloned()
+}
+
 pub fn is_wanted_camp_drop(
     tpl_id: i16,
     map_id: u16,
@@ -294,6 +307,34 @@ pub(crate) fn skill_cd_left_secs(
     let last = st.skill_last_use_ms.get(&sid).copied().unwrap_or(0);
     let left_ms = (last + cd - now_ms).max(0);
     ((left_ms + 999) / 1000) as i32
+}
+
+pub(crate) fn skill_mana_cost(st: &SessionState, world: &SharedWorld, tpl_id: i8) -> i64 {
+    let Ok(meta) = world.meta.read() else { return 0 };
+    let Some(sid) = st
+        .skill_ids
+        .iter()
+        .copied()
+        .find(|s| meta.skills.get(s).map(|m| m.template_id == tpl_id).unwrap_or(false))
+    else {
+        return 0;
+    };
+    let Some(sk) = meta.skills.get(&sid) else { return 0 };
+    match sk.mana_use_type {
+        2 => 1,
+        1 => (st.mp_max * sk.mana_use as i64) / 100,
+        _ => sk.mana_use as i64,
+    }
+}
+
+pub(crate) fn skill_mp_ok(st: &SessionState, world: &SharedWorld, tpl_id: i8) -> bool {
+    st.mp >= skill_mana_cost(st, world, tpl_id)
+}
+
+/// True ONLY when a living Boss is present in the current room (or on Map 57 before surrender).
+/// Never waste Khiên Năng Lượng (`SK_SHIELD = 19`) on non-boss maps or mob waves after Boss is dead!
+pub(crate) fn can_use_camp_shield(st: &SessionState, has_live_boss: bool, surrender_seen: bool) -> bool {
+    has_live_boss || (st.map_id == CAMP_LAST && !surrender_seen)
 }
 
 pub(crate) fn skill_ready(st: &SessionState, world: &SharedWorld, tpl_id: i8, now_ms: i64) -> bool {
@@ -464,7 +505,7 @@ pub(crate) fn floor4_bomb_wait_secs(
         return None;
     }
     let cd_left = skill_cd_left_secs(st, world, SK_BOMB, now_ms).max(1);
-    let min_reserve = if st.map_id == 54 { 100 } else { 240 };
+    let min_reserve = if st.map_id == 54 { 90 } else { 120 };
     if let Some(camp_left) = st.camp_timer_left_secs(now_ms) {
         if camp_left <= cd_left + min_reserve {
             return None;

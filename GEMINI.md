@@ -35,12 +35,12 @@ Dự án chuyên biệt cho **Auto Win Doanh Trại Độc Nhãn (NRO TeaMobi)**
 
 ## 4. Quy Tắc Chiến Đấu Doanh Trại & Kỷ Luật Test Live (Bắt Buộc)
 1. **Thuần Đấm vs Chưởng:** Mọi quái thường, Bulon và Boss ngoài Map 55 **chỉ đánh Đấm (`MELEE_TPLS = [0, 2, 4]`)** — khi acc sở hữu chiêu Đấm, `pick_ready_basic` tuyệt đối không rơi xuống Chưởng (`1/3/5`) lúc Đấm đang hồi chiêu. Chưởng (`1/3/5`) + Trói (`23`) chỉ dùng riêng tại **Map 55 (Trung Úy Thép)** khi không dùng Bom.
-2. **Bất biến Bom Boss Xayda 7 bước (`59 / 62 / 55 / 54 / 57`):**
-   - **Trước `sub=7`:** Dừng mọi gói đánh (`attack_mob` / `attack_char` / `Trói`) tối thiểu **`3.0s`** (`now_ms - last_hit_ms >= 3_000`) trước khi gồng nổ (phòng boss mới vào chưa đánh thì `0ms` delay).
-   - **Xác thực ACK thật:** Chỉ tính CD và `bombed_map_done` khi nhận `cmd=-45 sub=7` thật từ server (`st.bomb_charge_end_ms > 0`); không gửi `sub=8` mù nếu server từ chối.
-   - **Sau `sub=8`:** Bắt buộc giữ yên tuyệt đối ở **`bomb_step = 7`** (0 di chuyển, 0 chọn chiêu, 0 đấm/chưởng, 0 ăn đậu/TĐLT/vứt đồ) đến khi server trả chết (`hp = 0` / `is_die`) hoặc timeout `5s`. Cấm đặt `bomb_step = 0` ngay cùng tick `sub=8` (gây lag/Bom 0 dame).
-   - **Map 59 (`Trung Úy Trắng + 2 Bulon`):** Nếu Bom sẵn sàng, vào thẳng tâm giữa Trung Úy Trắng + 2 Bulon nổ 1 phát dọn cả 3 (0 đấm trước); không có Bom mới cấu 2 Bulon xuống `≤ 35%` rồi kết liễu cùng lúc.
-   - **Map 57 (`4× Rôbốt Vệ Sĩ`):** Chờ hồi Bom tại Map 54, sang Map 57 đón sẵn tại `(220, 312)` chọn sẵn `SK_BOMB = 14`, bắn `sub=7` đúng tick thực thể Rôbốt xuất hiện (`has_any_map57_robot_entity`, kể cả `type_pk == 0`).
+2. **Bất biến Khiên & Bom Boss Xayda 7 bước (`59 / 62 / 55 / 54 / 57`):**
+   - **Chỉ bật Khiên ở map có Boss sống (`can_use_camp_shield`):** Tuyệt đối không bật `SK_SHIELD = 19` trên các map không có Boss (`53/58/60/61/56`) hoặc khi Boss đã chết (`boss.is_none()`), kể cả lúc hồi máu góc map.
+   - **Trình tự chuẩn tại map Boss:** Dịch chuyển thẳng tới tâm Boss **TRƯỚC**, sau đó mới bật Khiên (chỉ bật nếu còn đủ `≥ 50%` KI nổ ngay — Khiên lv2–7 `≤ 48%` KI, hoặc Khiên lv1 `51%` KI có Đậu/TTNL nạp lại ngay dưới Khiên) rồi chọn `SK_BOMB = 14` và gồng nổ — tuyệt đối không bật Khiên từ cửa map làm tụt KI dưới `50%`/`60%` trước khi tới Boss.
+   - **Đợi Bom thông minh tại Map 62 & Map 54 (`tick_in_map_boss_bomb_wait`):** Khi Bom đang hồi CD tại map Boss có quái thường (`59/62/55`), tự dọn quái thường trước rồi mới đứng góc an toàn đợi Bom (Map 62/54), và tại cửa trước Boss (`tick_pre_boss_bomb_gate`) chỉ bỏ qua chờ khi `stage < max_stage_reached` hoặc `bombed_maps_this_run.contains(&next_map)`.
+   - **Trước `sub=7` & Sau `sub=8`:** Dừng mọi gói đánh tối thiểu `3.0s` (`now_ms - last_hit_ms >= 3_000`) trước `sub=7` (`0ms` delay phòng mới); chốt CD theo ACK thật `cmd=-45 sub=7`; sau `sub=8` giữ yên tuyệt đối ở `bomb_step = 7` đến khi server trả chết (`hp = 0` / `is_die`) hoặc `5s`.
+   - **Map 59 (`Trung Úy Trắng + 2 Bulon`) & Map 57 (`4× Rôbốt`):** Map 59 vào tâm Boss + 2 Bulon nổ 1 phát dọn cả 3; Map 57 đón sẵn tại `(220/300, 312)` bấm `sub=7` đúng tick Rôbốt rơi (`has_any_map57_robot_entity`).
 3. **Cổng trại, đồ rơi & hồi phục:**
    - Trại đông phải spam bấm liên tục đến khi vào được (không bỏ cuộc); bang `< 3` thành viên tự dừng sạch (`day_done = true` + `RequestExit`) và nhả slot.
    - Đồ rơi ngoài tầm với dưới vách/hố (`arrived && dist > 36px` hoặc đuổi `≥ 4s`) phải đưa ngay vào `virtual_drops`; khi chạy xuyên lại tầng đã dọn thì bỏ qua nhặt vàng lẻ (`item_type == 9`).
