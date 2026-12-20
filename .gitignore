@@ -1,14 +1,20 @@
 # Dữ liệu tài khoản, mật khẩu, proxy, nhật ký cá nhân — TUYỆT ĐỐI KHÔNG COMMIT
 data/
+rms/
+logs/
 *.vault.key
 *.key
 *.log
 
-# Thư mục JRE nhúng (~130MB) — đóng gói kèm trong bản Release .ZIP qua pack_release.bat
+# Artifacts build & đóng gói phát hành
+target/
 jre/
-
-# File build, backup & đóng gói phát hành
+lib/
 release/
+game/assets/
+game/nro-swarm.exe
+game/nro-viewer.exe
+.agents/
 *.zip
 *.exe
 *.exe~

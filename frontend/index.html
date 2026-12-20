@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ModX HTeam — Auto Win Doanh Trại VIPPRO (Siêu Nhẹ 1-JVM)</title>
+  <title>ModX HTeam — Auto Win Doanh Trại v2.0.0 (100% Pure Rust)</title>
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
@@ -11,16 +11,16 @@
     <div class="brand">
       <span class="brand-badge">MODX HTEAM</span>
       <div>
-        <h1>AUTO WIN DOANH TRẠI <span class="vip-tag">VIPPRO 1-JVM</span></h1>
-        <p class="subtitle">Toàn bộ dàn acc chạy chung 1 tiến trình JVM • 0% CPU khi ẩn • Xem Live 25 FPS mượt tức thì</p>
+        <h1>AUTO WIN DOANH TRẠI <span class="vip-tag">v2.0.0 FULL RUST</span></h1>
+        <p class="subtitle">100% Pure Rust (0 JRE · 0 Go · 0 .NET) • 0% CPU khi ẩn • Hỗ trợ Win Server 2012 R2 → Win 11</p>
       </div>
     </div>
     <div class="metrics-bar">
-      <div class="metric-chip"><span class="m-label">Ngày DT (Reset 5h)</span><strong id="mToday">--</strong></div>
+      <div class="metric-chip"><span class="m-label">Ngày DT (Reset 4h)</span><strong id="mToday">--</strong></div>
       <div class="metric-chip"><span class="m-label">Acc Đang Chạy</span><strong id="mRunning" class="text-green">0 / 0</strong></div>
       <div class="metric-chip"><span class="m-label">Tổng Ngọc Rồng</span><strong id="mTotalBalls" class="text-gold">0 viên</strong></div>
-      <div class="metric-chip"><span class="m-label">RAM (Go + 1-JVM)</span><strong id="mRam" class="text-cyan">-- MB</strong></div>
-      <button class="btn btn-cyan" onclick="trimSystemRam()" title="Ép GC + Giải phóng WorkingSet RAM về Windows ngay lập tức">⚡ Dọn RAM</button>
+      <div class="metric-chip"><span class="m-label">RAM (QLTK + Swarm)</span><strong id="mRam" class="text-cyan">-- MB</strong></div>
+      <button class="btn btn-cyan" onclick="trimSystemRam()" title="Giải phóng WorkingSet RAM về Windows ngay lập tức">⚡ Dọn RAM</button>
     </div>
   </header>
 
@@ -50,6 +50,7 @@
       <button class="btn btn-success" onclick="openAddModal()">➕ Thêm Cặp Acc / Nhập List</button>
       <button class="btn btn-blue" onclick="actSelected('start')">▶ Mở Đã Chọn</button>
       <button class="btn btn-warn" onclick="actSelected('stop')">⏹ Tắt Đã Chọn</button>
+      <button class="btn btn-cyan" onclick="switchTab('tab-multilive')" title="Xem cùng lúc tất cả màn hình các tab đang chạy dạng lưới">⊞ Xem Nhiều Tab</button>
       <button class="btn btn-danger" onclick="actAll('stop_all')">⏹ Dừng Tất Cả</button>
     </div>
   </section>
@@ -66,6 +67,9 @@
     </button>
     <button class="tab-btn" data-tab="tab-gear" onclick="switchTab('tab-gear')">
       🛡️ 4. Luân Chuyển Gói Trang Bị <span id="badgeGearCount" class="badge">0</span>
+    </button>
+    <button class="tab-btn" data-tab="tab-multilive" onclick="switchTab('tab-multilive')">
+      📺 5. Xem Nhiều Tab (Lưới) <span id="badgeLiveCount" class="badge">0</span>
     </button>
   </nav>
 
@@ -190,7 +194,7 @@
               <input type="checkbox" id="f_bom" />
               <div>
                 <strong>Bom Boss (Hệ Xayda)</strong>
-                <small>Acc Xayda tự phát nổ hạ boss nhanh tại map 54 / 59.</small>
+                <small>Acc Xayda tự phát nổ hạ boss nhanh tại map 62 / 57 / 54.</small>
               </div>
             </label>
             <label class="feat-row disabled-feat">
@@ -248,9 +252,22 @@
               <input type="checkbox" id="f_tdlt" />
               <div>
                 <strong>Bật Tự Động Luyện Tập (TĐLT) & Tự mua thêm</strong>
-                <small>Khi còn ≤ 5 phút ở ngoài trại tự tới Santa mua thẻ TĐLT 3 (500 phút).</small>
+                <small>Hết TĐLT (≤ 5p ở ngoài trại) tự về Cửa hàng làng / Santa mua đúng mốc đã chọn.</small>
               </div>
             </label>
+            <div class="feat-sub-grid" style="margin-top:4px;margin-bottom:6px;">
+              <label>Mốc TĐLT mua:
+                <select id="f_tdlt_tier">
+                  <option value="0">Tự động theo ngọc (500p → 5h → 30p)</option>
+                  <option value="521">TĐLT 1 — 30 phút (ID 521 · 1 ngọc)</option>
+                  <option value="1523">TĐLT 2 — 5 giờ (ID 1523 · 9 ngọc)</option>
+                  <option value="1524">TĐLT 3 — 500 phút (ID 1524 · 22 ngọc)</option>
+                </select>
+              </label>
+              <label>Số thẻ / chuyến:
+                <input type="number" id="f_tdlt_qty" min="1" max="20" value="1" style="width:56px;" />
+              </label>
+            </div>
             <label class="feat-row">
               <input type="checkbox" id="f_muacap" />
               <div>
@@ -272,8 +289,8 @@
             <label class="feat-row">
               <input type="checkbox" id="f_nogd" />
               <div>
-                <strong>Không giao dịch luân chuyển gói đồ</strong>
-                <small>Mỗi acc tự đi trại bằng trang bị của chính mình, không chờ chuyển gói đồ.</small>
+                <strong>Không giao dịch luân chuyển gói đồ (Mặc định tự mặc đồ riêng)</strong>
+                <small>Tích = mỗi acc tự mặc trang bị sẵn có và chạy ngay (khuyên bật). Bỏ tích = bắt buộc chờ luân chuyển Gói Trang Bị ở Tab 4.</small>
               </div>
             </label>
             <div class="feat-block">
@@ -383,29 +400,73 @@
           </table>
         </div>
       </section>
+
+      <!-- TAB 5: XEM NHIỀU TAB CÙNG LÚC (LƯỚI GIỐNG UP ZIN) -->
+      <section id="tab-multilive" class="tab-panel">
+        <div class="toolbar grid-toolbar">
+          <div class="filter-group" style="align-items:center;flex-wrap:wrap;">
+            <select id="selGridFilter" onchange="setGridFilter(this.value)" title="Chọn nhóm tab muốn quan sát">
+              <option value="all" selected>👁 Tất cả Tab đang chạy (Chính + Phụ)</option>
+              <option value="main">⚔️ Chỉ Acc Chính đang chạy</option>
+            </select>
+            <select id="selGridSize" onchange="setGridSize(this.value)" title="Chọn kích thước từng ô màn hình game">
+              <option value="180">📐 180×202 (Cực nhỏ)</option>
+              <option value="220">📐 220×248 (Nhỏ)</option>
+              <option value="260" selected>📐 260×292 (Vừa - Mặc định)</option>
+              <option value="320">📐 320×360 (Gốc Đầy Đủ)</option>
+            </select>
+            <select id="selGridFps" onchange="setGridFps(this.value)" title="Tần suất làm mới hình ảnh toàn lưới">
+              <option value="4">4 FPS (Siêu nhẹ VPS)</option>
+              <option value="8" selected>8 FPS (Cân bằng)</option>
+              <option value="15">15 FPS (Mượt)</option>
+              <option value="25">25 FPS (Tối đa)</option>
+            </select>
+            <button type="button" id="btnGridPause" class="btn btn-sm btn-outline" onclick="toggleGridPause()">⏸ Tạm Dừng Hình</button>
+            <button type="button" class="btn btn-sm btn-cyan" onclick="openNativeGrid()" title="Xếp lưới các cửa sổ game GDI gốc (nro-viewer.exe) đang mở">🖥 Xếp Lưới GDI</button>
+          </div>
+          <div class="toolbar-right" style="align-items:center;">
+            <span id="lblGridInfo" class="text-muted" style="font-size:12px;">Bấm vào ô để di chuyển/chọn NPC, bấm 🔍 để phóng to, bấm 🖥 mở cửa sổ game thật</span>
+          </div>
+        </div>
+        <div id="multiLiveGrid" class="multi-live-grid"></div>
+      </section>
     </div>
 
     <!-- KHUNG XEM MÀN HÌNH GAME LIVE 25 FPS (NEO BÊN PHẢI KHI BẬT) -->
     <aside id="livePane" class="live-pane hidden">
       <div class="live-header">
-        <div>
+        <div style="min-width:0;flex:1;">
           <strong id="liveTitle">👁 Xem Màn Hình Game</strong>
           <span id="liveSubtitle" class="live-sub">320×360</span>
+          <select id="liveAccSwitch" class="live-switch" onchange="switchLiveAcc(this.value)" title="Chuyển nhanh giữa các tab đang chạy"></select>
         </div>
         <div class="live-controls">
           <select id="selLiveFps" onchange="changeLiveFps(this.value)">
-            <option value="25" selected>25 FPS (Mượt gốc)</option>
-            <option value="15">15 FPS (Cân bằng)</option>
-            <option value="8">8 FPS (Siêu nhẹ VPS)</option>
+            <option value="15" selected>15 FPS (Mượt)</option>
+            <option value="10">10 FPS (Cân bằng)</option>
+            <option value="5">5 FPS (Siêu nhẹ VPS)</option>
           </select>
+          <button class="btn btn-sm btn-cyan" onclick="openNativeViewer(currentLiveId)" title="Mở cửa sổ game 2D GDI gốc (nro-viewer.exe) không ngắt kết nối">🖥 Cửa Sổ GDI</button>
           <button class="btn btn-sm btn-danger" onclick="closeLiveView()">✖ Đóng (Về 0% CPU)</button>
         </div>
       </div>
 
       <div class="live-canvas-box" id="liveBox" tabindex="0">
-        <img id="liveImg" alt="Live Stream Game" draggable="false" />
-        <div id="liveOverlay" class="live-overlay hidden">Acc chưa mở hoặc đang tải màn hình...</div>
+        <canvas id="liveCanvas" width="320" height="360" style="width:100%;height:100%;display:block;cursor:crosshair;background:#0a111f;"></canvas>
+        <div id="liveOverlay" class="live-overlay hidden">Acc chưa mở hoặc đang tải dữ liệu map...</div>
       </div>
+      <div id="liveSkillBar" style="display:flex;flex-wrap:wrap;gap:4px;padding:6px 10px 2px 10px;"></div>
+      <div id="liveActionBar" style="display:flex;flex-wrap:wrap;gap:4px;padding:4px 10px;">
+        <button type="button" class="btn btn-sm btn-outline" id="btnLiveBag" onclick="toggleLiveInv('bag')">🎒 Hành trang</button>
+        <button type="button" class="btn btn-sm btn-outline" id="btnLiveBox" onclick="toggleLiveInv('box')">📦 Rương</button>
+        <button type="button" class="btn btn-sm btn-outline" id="btnLiveBean" onclick="sendLiveCmd('bean',{})">🫘 Ăn đậu</button>
+        <button type="button" class="btn btn-sm btn-outline" id="btnLivePause" onclick="toggleLivePause()">⏸ Dừng</button>
+        <button type="button" class="btn btn-sm btn-outline" id="btnLiveFlag" onclick="toggleLiveFlag()">🏴 Cờ Đen</button>
+        <button type="button" class="btn btn-sm btn-outline" onclick="stepLiveZone(-1)">◀ Khu-</button>
+        <button type="button" class="btn btn-sm btn-outline" onclick="stepLiveZone(1)">Khu+ ▶</button>
+      </div>
+      <div id="liveInvPanel" class="hidden" style="max-height:150px;overflow:auto;margin:2px 10px 6px 10px;padding:6px;background:#0b1220;border:1px solid #334155;border-radius:6px;font-size:11px;"></div>
+      <div id="liveMenuBar" style="display:flex;flex-wrap:wrap;gap:6px;padding:4px 10px;"></div>
 
       <div class="live-keypad">
         <div class="keypad-row">
@@ -506,6 +567,7 @@
   </div>
 
   <script src="/js/live.js"></script>
+  <script src="/js/live_grid.js"></script>
   <script src="/js/actions.js"></script>
   <script src="/js/app.js"></script>
 </body>

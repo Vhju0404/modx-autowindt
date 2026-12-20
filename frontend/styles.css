@@ -403,6 +403,140 @@ input:focus, select:focus, textarea:focus { border-color: var(--primary); }
   margin-bottom: 6px;
 }
 
+.live-switch {
+  margin-top: 4px;
+  width: 100%;
+  max-width: 215px;
+  font-size: 11.5px;
+  padding: 3px 6px;
+}
+
+.multi-live-grid {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: 10px;
+  padding: 4px 2px 12px;
+}
+
+.grid-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 7px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.grid-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.grid-card-title {
+  min-width: 0;
+  flex: 1;
+}
+
+.grid-card-title strong {
+  display: block;
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.grid-card-title small {
+  display: block;
+  font-size: 11px;
+  color: var(--cyan);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.grid-badge-main { color: var(--gold); border: 1px solid rgba(251, 191, 36, 0.35); }
+.grid-badge-sub { color: var(--pink); border: 1px solid rgba(236, 72, 153, 0.35); }
+.grid-badge-gom { color: var(--cyan); border: 1px solid rgba(6, 182, 212, 0.35); }
+
+.grid-screen {
+  position: relative;
+  background: #000;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  overflow: hidden;
+  outline: none;
+  cursor: crosshair;
+}
+
+.grid-screen:focus {
+  border-color: var(--primary);
+}
+
+.grid-screen img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  image-rendering: pixelated;
+  user-select: none;
+}
+
+.grid-overlay {
+  position: absolute;
+  inset: 0;
+  background: rgba(11, 16, 27, 0.78);
+  color: var(--text-muted);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11.5px;
+  pointer-events: none;
+}
+
+.grid-card-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.grid-status {
+  font-size: 11.5px;
+  color: var(--text-main);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.grid-actions {
+  display: flex;
+  gap: 5px;
+  justify-content: space-between;
+}
+
+.grid-actions .btn:first-child {
+  flex: 1;
+  justify-content: center;
+}
+
+.grid-empty {
+  width: 100%;
+  margin: auto;
+  max-width: 520px;
+  background: var(--bg-card);
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+  padding: 28px 20px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
 .hidden {
   display: none !important;
 }

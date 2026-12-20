@@ -89,6 +89,9 @@ function switchTab(tabId) {
   document.querySelectorAll(".tab-panel").forEach((p) => {
     p.classList.toggle("active", p.id === tabId);
   });
+  if (typeof onLiveGridTabChange === "function") {
+    onLiveGridTabChange(tabId === "tab-multilive");
+  }
 }
 
 async function pollState() {
@@ -108,6 +111,8 @@ async function pollState() {
     renderAccountsTable();
     renderNrStatsTable();
     renderGearTable();
+    if (typeof syncMultiLiveGrid === "function") syncMultiLiveGrid();
+    if (typeof syncLiveAccSelect === "function") syncLiveAccSelect();
     if (!featuresLoadedOnce && appState.global) {
       fillFeaturesForm(appState.global);
       featuresLoadedOnce = true;
@@ -122,17 +127,21 @@ function renderTopMetrics() {
   if (!appState) return;
   document.getElementById("mToday").textContent = appState.today || "--";
   const mains = (appState.accounts || []).filter((a) => a.role !== "sub");
-  document.getElementById("mRunning").textContent = `${appState.runningCount || 0} / ${(appState.accounts || []).length}`;
+  const runM = appState.runningMainCount !== undefined ? appState.runningMainCount : mains.filter((a) => a.running).length;
+  const runS = appState.runningSubCount !== undefined ? appState.runningSubCount : (appState.accounts || []).filter((a) => a.role === "sub" && a.running).length;
+  const mainTot = appState.mainCount !== undefined ? appState.mainCount : mains.length;
+  document.getElementById("mRunning").textContent = `${runM} Chính${runS > 0 ? ` (+${runS} Phụ)` : ""} / ${mainTot}`;
   document.getElementById("badgeAccCount").textContent = mains.length;
   document.getElementById("badgeGearCount").textContent = (appState.gearPacks || []).length;
+  const badgeLive = document.getElementById("badgeLiveCount");
+  if (badgeLive) badgeLive.textContent = appState.runningCount || 0;
 
   const tot = appState.totals || {};
   document.getElementById("mTotalBalls").textContent = `${fmtNum(tot.ballTotal || 0)} viên`;
 
-  const goMb = appState.goRamMb || 0;
-  const jvmMb = appState.jvmWorkingSetMb || appState.jvmProcessMb || 0;
-  const heapMb = appState.jvmHeapMb || 0;
-  document.getElementById("mRam").textContent = `Go ${goMb}M + JVM ${jvmMb}M (Heap ${heapMb}M)`;
+  const qltkMb = appState.qltkRamMb !== undefined ? appState.qltkRamMb : (appState.goRamMb || 0);
+  const swarmMb = appState.swarmRamMb !== undefined ? appState.swarmRamMb : (appState.jvmWorkingSetMb || appState.jvmProcessMb || 0);
+  document.getElementById("mRam").textContent = `QLTK ${qltkMb}M + Swarm ${swarmMb}M`;
 
   const btnBatch = document.getElementById("btnBatchToggle");
   if (appState.batchOn) {
@@ -142,8 +151,15 @@ function renderTopMetrics() {
     btnBatch.textContent = "🚀 BẬT CHẠY CUỐN CHIẾU";
     btnBatch.className = "btn btn-primary btn-lg";
   }
-  document.getElementById("lblBatchStatus").textContent =
-    appState.batchText || (appState.batchOn ? "Đang điều phối luồng..." : "Đang tắt cuốn chiếu");
+  const bTxt = appState.batchText || (appState.batchOn ? "Đang điều phối luồng..." : "Đang tắt cuốn chiếu");
+  const lblBatch = document.getElementById("lblBatchStatus");
+  if (appState.batchOn && !(appState.gearPacks || []).length && bTxt.includes("chưa có gói trang bị")) {
+    lblBatch.innerHTML =
+      `${escHtml(bTxt)} ` +
+      `<button type="button" class="btn btn-sm btn-success" style="margin-left:6px;" onclick="quickEnableNoGdAndRun()">⚡ Bật tự mặc đồ &amp; Chạy luôn</button>`;
+  } else {
+    lblBatch.textContent = bTxt;
+  }
 
   const g = appState.global || {};
   if (document.activeElement !== document.getElementById("inThreads")) {
@@ -253,7 +269,8 @@ function renderAccountsTable() {
                 : `<button class="btn btn-sm btn-success" onclick="accAction('${a.id}','start')">▶ Mở</button>`
             }
             ${gomEpBtn}
-            <button class="btn btn-sm btn-primary" onclick="openLiveView('${a.id}')">👁 Live</button>
+            <button class="btn btn-sm btn-primary" onclick="openLiveView('${a.id}')" title="Xem Live 2D Canvas trên web">👁 Live</button>
+            <button class="btn btn-sm btn-cyan" onclick="openNativeViewer('${a.id}')" title="Mở cửa sổ game 2D GDI gốc (nro-viewer.exe)">🖥</button>
             <button class="btn btn-sm" onclick="inspectBag('${a.id}')" title="Xem Túi & Rương">🎒</button>
             <button class="btn btn-sm" onclick="inspectLog('${a.id}')" title="Xem Nhật Ký">📜</button>
             <button class="btn btn-sm" onclick="openEditModal('${a.id}')" title="Sửa">✏</button>

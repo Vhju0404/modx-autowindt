@@ -23,6 +23,8 @@ function fillFeaturesForm(g) {
   setChk("f_item_adv", "windt.item.adv");
   setVal("f_item_ids", "windt.item.ids", "");
   setChk("f_tdlt", "windt.f.tdlt");
+  setVal("f_tdlt_tier", "windt.tdlt.tier", "0");
+  setVal("f_tdlt_qty", "windt.tdlt.qty", "1");
   setChk("f_muacap", "windt.f.muacap");
   setChk("f_clear", "windt.f.clear");
   setChk("f_nogd", "windt.f.nogd");
@@ -58,6 +60,8 @@ async function saveFeaturesConfig(forceAll) {
     "windt.item.adv": b("f_item_adv"),
     "windt.item.ids": v("f_item_ids"),
     "windt.f.tdlt": b("f_tdlt"),
+    "windt.tdlt.tier": v("f_tdlt_tier"),
+    "windt.tdlt.qty": v("f_tdlt_qty") || "1",
     "windt.f.muacap": b("f_muacap"),
     "windt.f.clear": b("f_clear"),
     "windt.f.nogd": b("f_nogd"),
@@ -144,6 +148,21 @@ function resetDefaultVut() {
 
 async function toggleBatchAuto() {
   const next = !(appState && appState.batchOn);
+  if (next && appState) {
+    const packs = appState.gearPacks || [];
+    const mains = (appState.accounts || []).filter((a) => a.role === "main");
+    const needGear = packs.length === 0 && mains.some((a) => !a.opts || a.opts["windt.f.nogd"] !== "1");
+    if (needGear) {
+      const ok = confirm(
+        "Hiện chưa có Gói Trang Bị nào ở Tab 4, nhưng các acc đang bật chờ luân chuyển gói đồ nên Chạy cuốn chiếu sẽ đứng ở 0 luồng!\n\n" +
+        "Bấm OK để tự bật 'Không giao dịch gói đồ' (mỗi acc tự mặc đồ sẵn có) và CHẠY CUỐN CHIẾU NGAY.\nBấm Cancel để qua Tab 4 tạo Gói Trang Bị trước."
+      );
+      if (!ok) return;
+      await apiPost("/api/config/features", { "windt.f.nogd": "1", force_all: "1" });
+      const chk = document.getElementById("f_nogd");
+      if (chk) chk.checked = true;
+    }
+  }
   const r = await apiPost("/api/batch", {
     batchOn: next ? "1" : "0",
     threads: document.getElementById("inThreads").value,
@@ -153,6 +172,22 @@ async function toggleBatchAuto() {
   if (!r || r.ok === false) {
     alert((r && r.error) || "Không thể đổi trạng thái chạy cuốn chiếu!");
     return;
+  }
+  await pollState();
+}
+
+async function quickEnableNoGdAndRun() {
+  const r1 = await apiPost("/api/config/features", { "windt.f.nogd": "1", force_all: "1" });
+  if (!r1 || r1.ok === false) return alert((r1 && r1.error) || "Không thể cập nhật cài đặt!");
+  const chk = document.getElementById("f_nogd");
+  if (chk) chk.checked = true;
+  if (!(appState && appState.batchOn)) {
+    await apiPost("/api/batch", {
+      batchOn: "1",
+      threads: document.getElementById("inThreads").value,
+      from: document.getElementById("inFrom").value,
+      to: document.getElementById("inTo").value,
+    });
   }
   await pollState();
 }
@@ -398,6 +433,13 @@ async function createGearPack() {
   if (!holderId) return alert("Hãy chọn 1 Acc Chính đang ở trong game!");
   const r = await apiPost("/api/gear", { action: "create", holderId });
   if (!r || r.ok === false) return alert((r && r.error) || "Không tạo được gói đồ");
+  if (appState && appState.global && appState.global["windt.f.nogd"] === "1") {
+    if (confirm("Đã tạo Gói Trang Bị thành công!\n\nHiện đang bật 'Không giao dịch gói đồ'. Bấm OK để tắt nó đi để các acc tự động luân chuyển gói đồ mới tạo này.")) {
+      await apiPost("/api/config/features", { "windt.f.nogd": "0", force_all: "1" });
+      const chk = document.getElementById("f_nogd");
+      if (chk) chk.checked = false;
+    }
+  }
   await pollState();
 }
 
