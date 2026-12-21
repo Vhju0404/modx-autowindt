@@ -76,8 +76,13 @@ impl DtGateState {
     pub fn sync_from_config(&mut self, cfg: &WinDtConfig, now_ms: i64) {
         let today = current_dt_day_key();
         if self.count_day != today {
-            if cfg.count_day == today && cfg.runs_today > self.runs {
-                self.runs = cfg.runs_today;
+            if cfg.count_day == today {
+                if cfg.runs_today > self.runs {
+                    self.runs = cfg.runs_today;
+                }
+                if cfg.day_done_init {
+                    self.day_done = true;
+                }
                 if cfg.won_until_ms > now_ms {
                     self.reward_until_ms = cfg.won_until_ms;
                 }
@@ -94,8 +99,13 @@ impl DtGateState {
                 self.warn_hint.clear();
             }
             self.count_day = today;
-        } else if cfg.count_day == self.count_day && cfg.runs_today > self.runs {
-            self.runs = cfg.runs_today;
+        } else if cfg.count_day == self.count_day {
+            if cfg.runs_today > self.runs {
+                self.runs = cfg.runs_today;
+            }
+            if cfg.day_done_init {
+                self.day_done = true;
+            }
         }
         if self.runs >= cfg.effective_max_runs() {
             self.day_done = true;

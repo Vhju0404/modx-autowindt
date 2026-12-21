@@ -6,7 +6,8 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::dt_model::{dt_today_key, DtAccount, DtDirectives, DtGlobalConfig, GearPack, GearPiece};
+pub use crate::dt_gear_plan::GearPlan;
+use crate::dt_model::{dt_today_key, DtAccount, DtDirectives, DtGlobalConfig, GearPack};
 use crate::dt_parser::proxy_dedup_key;
 
 #[derive(Clone, Debug, Default)]
@@ -62,6 +63,7 @@ pub struct DispatchTickOut {
     pub launch_ids: Vec<String>,
     pub stop_ids: Vec<String>,
     pub disable_sub_fallback: Vec<(String, String)>,
+    pub gear_warns: Vec<(String, String)>,
     pub gear_packs_dirty: bool,
     pub batch_text: String,
 }
@@ -283,180 +285,6 @@ impl CampDispatch {
     }
 }
 
-#[derive(Clone, Debug)]
-pub struct GearMove {
-    pub serial: i32,
-    pub pack_id: i32,
-    pub from_id: String,
-    pub to_id: String,
-    pub started_ms: i64,
-    pub give_only: bool,
-}
-
-#[derive(Default)]
-pub struct GearPlan {
-    pub seq: i32,
-    pub moves: HashMap<i32, GearMove>,
-    pub fails: HashMap<String, i32>,
-    pub no_room: HashMap<String, String>,
-    pub wanted: HashMap<String, i64>,
-}
-
-impl GearPlan {
-    pub fn tick(
-        &mut self,
-        now_ms: i64,
-        packs: &mut [GearPack],
-        views: &[AccLiveView],
-        out: &mut DispatchTickOut,
-    ) {
-        let by_id: HashMap<&str, &AccLiveView> = views.iter().map(|v| (v.id.as_str(), v)).collect();
-
-        // 1. Auto-detect holder shifts from live `gear_body` / `gear_bag`
-        for pack in packs.iter_mut() {
-            if pack.items.is_empty() || self.moves.contains_key(&pack.id) {
-                continue;
-            }
-            let holder_has = by_id
-                .get(pack.holder_id.as_str())
-                .map(|v| !v.in_game || count_matching_pieces(&pack.items, &v.gear_body, &v.gear_bag) > 0)
-                .unwrap_or(true);
-            if !holder_has {
-                let threshold = (pack.items.len() + 1) / 2;
-                if let Some(new_holder) = views.iter().find(|v| {
-                    v.role == "main"
-                        && v.in_game
-                        && v.id != pack.holder_id
-                        && count_matching_pieces(&pack.items, &v.gear_body, &v.gear_bag) >= threshold
-                }) {
-                    pack.holder_id = new_holder.id.clone();
-                    out.gear_packs_dirty = true;
-                }
-            }
-        }
-
-        // 2. Advance active moves
-        let mut finished_moves = Vec::new();
-        for (&pid, mv) in &self.moves {
-            let Some(pack) = packs.iter_mut().find(|p| p.id == pid) else {
-                finished_moves.push((pid, false, String::new()));
-                continue;
-            };
-            let from_v = by_id.get(mv.from_id.as_str());
-            let to_v = by_id.get(mv.to_id.as_str());
-            if let Some(tv) = to_v {
-                if tv.gear_done.starts_with(&format!("{}|1|", mv.serial)) {
-                    pack.holder_id = mv.to_id.clone();
-                    pack.state = "Đã chuyền xong".into();
-                    out.gear_packs_dirty = true;
-                    finished_moves.push((pid, true, String::new()));
-                    continue;
-                }
-                if tv.gear_done.starts_with(&format!("{}|-1|", mv.serial)) {
-                    let msg = tv.gear_done.split('|').nth(2).unwrap_or("lỗi nhận đồ").to_string();
-                    self.no_room.insert(mv.to_id.clone(), msg.clone());
-                    out.stop_ids.push(mv.to_id.clone());
-                    finished_moves.push((pid, false, msg));
-                    continue;
-                }
-            }
-            if let Some(fv) = from_v {
-                if fv.gear_done.starts_with(&format!("{}|-1|", mv.serial)) {
-                    let msg = fv.gear_done.split('|').nth(2).unwrap_or("lỗi tháo đồ").to_string();
-                    self.no_room.insert(mv.from_id.clone(), msg.clone());
-                    out.stop_ids.push(mv.from_id.clone());
-                    finished_moves.push((pid, false, msg));
-                    continue;
-                }
-            }
-            if now_ms - mv.started_ms > 720_000 {
-                *self.fails.entry(mv.to_id.clone()).or_insert(0) += 1;
-                finished_moves.push((pid, false, "quá thời gian 12p".into()));
-                continue;
-            }
-
-            // Ensure both sides running
-            if from_v.map(|v| !v.running).unwrap_or(false) {
-                out.launch_ids.push(mv.from_id.clone());
-            }
-            if to_v.map(|v| !v.running).unwrap_or(false) {
-                out.launch_ids.push(mv.to_id.clone());
-            }
-            if let (Some(fv), Some(tv)) = (from_v, to_v) {
-                let spot_parts: Vec<&str> = tv.gear_spot.split('|').collect();
-                let zone_s = spot_parts.get(2).copied().unwrap_or("-1");
-                let x_s = spot_parts.get(3).copied().unwrap_or("400");
-                let y_s = spot_parts.get(4).copied().unwrap_or("336");
-                let wants = pack.wants_wire();
-                let df = out.directives.entry(mv.from_id.clone()).or_default();
-                df.gear_hold = true;
-                df.gear_give_only = mv.give_only;
-                df.gear_give = format!(
-                    "{}|{}|{}|{}|{}|{}|{}",
-                    mv.serial, tv.char_id, tv.char_name, zone_s, wants, x_s, y_s
-                );
-                let dt = out.directives.entry(mv.to_id.clone()).or_default();
-                dt.gear_wait = true;
-                dt.gear_take = format!(
-                    "{}|{}|{}|-1|-1|-1|{}",
-                    mv.serial, fv.char_id, fv.char_name, wants
-                );
-                pack.state = format!("Đang chuyền {} → {}", mv.from_id, mv.to_id);
-            }
-        }
-        for (pid, ok, _) in finished_moves {
-            if let Some(mv) = self.moves.remove(&pid) {
-                if ok && mv.give_only {
-                    out.stop_ids.push(mv.from_id);
-                }
-            }
-        }
-
-        // 3. Start new transfers when holder finished day (or offline stolen for wanted)
-        for pack in packs.iter_mut() {
-            if self.moves.contains_key(&pack.id) || pack.items.is_empty() {
-                continue;
-            }
-            let holder = by_id.get(pack.holder_id.as_str()).copied();
-            let holder_done = holder.map(|h| h.day_done).unwrap_or(false);
-            let holder_offline = holder.map(|h| !h.running).unwrap_or(false);
-            if !holder_done && !holder_offline {
-                // Keep pack worn on active holder
-                let d = out.directives.entry(pack.holder_id.clone()).or_default();
-                d.gear_wear = pack.wants_wire();
-                pack.state = format!("Đang dùng bởi {}", pack.holder_id);
-                continue;
-            }
-            // Pick next eligible recipient (same server, matching gender, !day_done, !nogd)
-            let next_rec = views.iter().find(|v| {
-                v.role == "main"
-                    && v.id != pack.holder_id
-                    && !v.day_done
-                    && !v.nogd
-                    && v.checked
-                    && (pack.server.is_empty() || v.server_name.eq_ignore_ascii_case(&pack.server))
-                    && (!(0..=2).contains(&pack.gender) || v.gender < 0 || v.gender == pack.gender)
-                    && !self.no_room.contains_key(&v.id)
-                    && self.fails.get(&v.id).copied().unwrap_or(0) < 3
-                    && (holder_done || self.wanted.contains_key(&v.id))
-            });
-            if let Some(rec) = next_rec {
-                self.seq += 1;
-                let mv = GearMove {
-                    serial: self.seq,
-                    pack_id: pack.id,
-                    from_id: pack.holder_id.clone(),
-                    to_id: rec.id.clone(),
-                    started_ms: now_ms,
-                    give_only: holder_offline && !holder_done,
-                };
-                self.wanted.remove(&rec.id);
-                self.moves.insert(pack.id, mv);
-            }
-        }
-    }
-}
-
 #[derive(Default)]
 pub struct GomCoordinator {
     pub seq: i32,
@@ -588,7 +416,7 @@ impl WinDtBatch {
         global: &DtGlobalConfig,
         accounts: &[DtAccount],
         packs: &[GearPack],
-        gear: &GearPlan,
+        gear: &mut GearPlan,
         views: &[AccLiveView],
         out: &mut DispatchTickOut,
     ) {
@@ -605,12 +433,48 @@ impl WinDtBatch {
         let start = (from - 1).min(mains.len());
         let end = if to_raw == 0 { mains.len() } else { to_raw.min(mains.len()) };
         let slice = if start < end { &mains[start..end] } else { &[] };
+        let slice_ids: HashSet<&str> = slice.iter().map(|a| a.id.as_str()).collect();
 
-        // Track busy proxies per group (Main + own Sub share Main's group ID so they NEVER block each other!)
+        // If a pack's holder is offline and OUTSIDE the batch slice (or unchecked), request
+        // GearPlan (`wanted`) to wake that offline holder in `give_only` mode for the first waiter!
+        for pack in packs {
+            if pack.items.is_empty() || gear.moves.contains_key(&pack.id) {
+                continue;
+            }
+            let holder_outside_offline = by_id
+                .get(pack.holder_id.as_str())
+                .map(|h| !h.running && (!slice_ids.contains(h.id.as_str()) || !h.checked))
+                .unwrap_or(false);
+            if !holder_outside_offline {
+                continue;
+            }
+            if let Some(waiter) = slice.iter().find(|a| {
+                by_id
+                    .get(a.id.as_str())
+                    .map(|v| {
+                        !v.running
+                            && !v.day_done
+                            && !v.nogd
+                            && a.checked
+                            && v.id != pack.holder_id
+                            && (pack.server.is_empty() || v.server_name.eq_ignore_ascii_case(&pack.server))
+                            && (!(0..=2).contains(&pack.gender) || v.gender < 0 || v.gender == pack.gender)
+                            && !gear.no_room.contains_key(&v.id)
+                            && gear.fails.get(&v.id).copied().unwrap_or(0) < 3
+                    })
+                    .unwrap_or(false)
+            }) {
+                gear.wanted.entry(waiter.id.clone()).or_insert(now_ms);
+            }
+        }
+
+        // Track busy proxies + already-queued launches from GearPlan/CampDispatch (ZERO double-launch!)
         let mut busy_proxies: HashMap<String, HashSet<String>> = HashMap::new();
         let mut running_mains = 0usize;
+        let queued_set: HashSet<String> = out.launch_ids.iter().cloned().collect();
         for v in views {
-            if !v.running {
+            let active = v.running || queued_set.contains(&v.id);
+            if !active {
                 continue;
             }
             if v.role == "main" {
@@ -629,14 +493,14 @@ impl WinDtBatch {
         let mut room = threads.saturating_sub(running_mains);
         let mut started_now = 0usize;
 
-        // Pass 0: gear holders FIRST; Pass 1: nogd mains
+        // Pass 0: gear holders FIRST; Pass 1: nogd mains (never open !nogd non-holder while gear packs exist!)
         for pass in 0..2 {
             for acc in slice {
                 if room == 0 {
                     break;
                 }
                 let Some(v) = by_id.get(acc.id.as_str()) else { continue };
-                if v.running || v.day_done || !acc.checked {
+                if v.running || queued_set.contains(&acc.id) || v.day_done || !acc.checked {
                     continue;
                 }
                 if now_ms < self.skip_until.get(&acc.id).copied().unwrap_or(0) {
@@ -691,82 +555,6 @@ impl WinDtBatch {
     }
 }
 
-fn count_matching_pieces(items: &[GearPiece], body_raw: &str, bag_raw: &str) -> usize {
-    let combined = format!("{};{}", body_raw, bag_raw);
-    items
-        .iter()
-        .filter(|p| combined.contains(&format!(",{},{},", p.tpl, p.sig)))
-        .count()
-}
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn batch_prioritizes_gear_holder_and_enforces_proxy_exclusivity() {
-        let mut batch = WinDtBatch { enabled: true, ..Default::default() };
-        let mut global = DtGlobalConfig::default();
-        global.values.insert("windt.threads".into(), "1".into());
-
-        let mut a1 = DtAccount { id: "acc1".into(), user: "u1".into(), proxy: "1.2.3.4:8080".into(), ..Default::default() };
-        a1.opts.insert("windt.f.nogd".into(), "1".into());
-        let mut a2 = DtAccount { id: "acc2".into(), user: "u2".into(), proxy: "1.2.3.4:8080".into(), ..Default::default() };
-        a2.opts.insert("windt.f.nogd".into(), "0".into());
-
-        let packs = vec![GearPack { id: 1, holder_id: "acc2".into(), ..Default::default() }];
-        let views = vec![
-            AccLiveView { id: "acc1".into(), role: "main".into(), proxy_key: "1.2.3.4:8080:".into(), nogd: true, checked: true, ..Default::default() },
-            AccLiveView { id: "acc2".into(), role: "main".into(), proxy_key: "1.2.3.4:8080:".into(), nogd: false, checked: true, ..Default::default() },
-        ];
-        let mut out = DispatchTickOut::default();
-        batch.tick(100_000, &global, &[a1, a2], &packs, &GearPlan::default(), &views, &mut out);
-        assert_eq!(out.launch_ids, vec!["acc2".to_string()], "Gear holder acc2 must run before acc1");
-    }
-
-    #[test]
-    fn camp_dispatch_pairs_linked_helper_and_appends_open_flag() {
-        let mut camp = CampDispatch::default();
-        let views = vec![
-            AccLiveView {
-                id: "acc1".into(), role: "main".into(), server: 21, partner_id: "acc2".into(),
-                running: true, in_game: true, char_id: 101, char_name: "Main".into(), clan_id: 7,
-                dt_need: "comp".into(), dt_spot: "27|3".into(), dt_sub_open: "1".into(), max_runs: 3,
-                ..Default::default()
-            },
-            AccLiveView {
-                id: "acc2".into(), role: "sub".into(), server: 21, partner_id: "acc1".into(),
-                running: true, in_game: true, char_id: 202, char_name: "Sub".into(), clan_id: 7,
-                dt_spot: "27|3".into(), dt_ready: true, checked: true,
-                ..Default::default()
-            },
-        ];
-        let mut out = DispatchTickOut::default();
-        camp.tick(10_000, &views, &mut out);
-        assert_eq!(out.directives["acc1"].camp_peer, "202|Sub|0");
-        assert_eq!(out.directives["acc2"].camp_go, "3|101|Main|open");
-    }
-
-    #[test]
-    fn camp_dispatch_propagates_nogem_when_unlinked_sub_fails_so_main_stops_cleanly() {
-        let mut camp = CampDispatch::default();
-        let views = vec![
-            AccLiveView {
-                id: "acc9".into(), role: "main".into(), server: 21, partner_id: String::new(),
-                running: true, in_game: true, char_id: 109, char_name: "Main9".into(), clan_id: 42,
-                dt_need: "comp".into(), dt_spot: "27|1".into(), dt_sub_open: "1".into(), max_runs: 3,
-                ..Default::default()
-            },
-            AccLiveView {
-                id: "acc10".into(), role: "sub".into(), server: 21, partner_id: String::new(),
-                running: true, in_game: true, char_id: 210, char_name: "Sub10".into(), clan_id: 42,
-                dt_spot: "27|1".into(), dt_open: "nogem|0|5".into(), dt_ready: true, checked: true,
-                ..Default::default()
-            },
-        ];
-        let mut out = DispatchTickOut::default();
-        camp.tick(10_000, &views, &mut out);
-        assert_eq!(out.directives["acc9"].camp_peer, "0");
-        assert_eq!(out.directives["acc9"].camp_peer_st, "nogem|0|5");
-    }
-}
+#[path = "dt_dispatch_tests.rs"]
+mod tests;

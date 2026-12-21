@@ -110,26 +110,14 @@ fn handle_trade(rd: &mut Reader<'_>, st: &mut SessionState, now_ms: i64) -> io::
         }
         6 => {
             let money = rd.read_i32()?;
-            let count = rd.read_i8()?.max(0) as usize;
-            let mut items = Vec::with_capacity(count);
-            for _ in 0..count {
-                let tpl_id = rd.read_i16()?;
-                let qty = rd.read_i32()?;
-                let n_opt = rd.read_u8()? as usize;
-                let mut options = Vec::with_capacity(n_opt);
-                for _ in 0..n_opt {
-                    let oid = rd.read_u8()? as i16;
-                    let param = rd.read_u16()? as i32;
-                    if oid != 255 {
-                        options.push(ItemOption { id: oid, param });
-                    }
+            let start = rd.pos();
+            let items = match read_trade_items(rd, false) {
+                Ok(v) if rd.remaining() == 0 => v,
+                _ => {
+                    rd.set_pos(start);
+                    read_trade_items(rd, true)?
                 }
-                items.push(TradeItemSnap {
-                    template_id: tpl_id,
-                    quantity: qty,
-                    options,
-                });
-            }
+            };
             st.trade.friend_locked = true;
             st.trade.friend_money = money;
             st.trade.friend_items = items;
@@ -146,6 +134,37 @@ fn handle_trade(rd: &mut Reader<'_>, st: &mut SessionState, now_ms: i64) -> io::
         _ => {}
     }
     Ok(())
+}
+
+/// Decode trade locked items list for both TeaMobi v250 (`readShort` + `readInt` options, `Controller.cs:744,6613-6614`)
+/// and legacy 3-byte options (`readUnsignedByte` + `readUnsignedShort`).
+fn read_trade_items(rd: &mut Reader<'_>, legacy_opt: bool) -> io::Result<Vec<TradeItemSnap>> {
+    let count = rd.read_i8()?.max(0) as usize;
+    let mut items = Vec::with_capacity(count);
+    for _ in 0..count {
+        let tpl_id = rd.read_i16()?;
+        let qty = rd.read_i32()?;
+        let n_opt = rd.read_u8()? as usize;
+        let mut options = Vec::with_capacity(n_opt);
+        for _ in 0..n_opt {
+            let (oid, param) = if legacy_opt {
+                let id = rd.read_u8()? as i16;
+                let p = rd.read_u16()? as i32;
+                (if id == 255 { -1 } else { id }, p)
+            } else {
+                (rd.read_i16()?, rd.read_i32()?)
+            };
+            if oid != -1 {
+                options.push(ItemOption { id: oid, param });
+            }
+        }
+        items.push(TradeItemSnap {
+            template_id: tpl_id,
+            quantity: qty,
+            options,
+        });
+    }
+    Ok(items)
 }
 
 /// `cmd = -81` (`COMBINE` / Bà Hạt Mít):
@@ -242,6 +261,36 @@ mod tests {
         handle_dt_packet(-86, &mut Reader::new(&b), &mut st, 2000).unwrap();
         assert!(!st.trade.open);
         assert_eq!(st.trade.closed_seq, 1);
+    }
+
+    #[test]
+    fn decodes_v250_multi_item_gear_pack_trade_lock() {
+        let mut st = SessionState::default();
+        st.trade.open = true;
+        // Real TeaMobi v250 cmd=-86 sub=6: 0 gold, 3 gear items, each with 2 v250 options (i16 id + i32 param)!
+        let mut w = Writer::with_capacity(96);
+        w.write_i8(6);
+        w.write_i32(0);
+        w.write_i8(3);
+        for &(tpl, hp_param) in &[(555i16, 120_000i32), (556, 80_000), (557, 9_500)] {
+            w.write_i16(tpl);
+            w.write_i32(1);
+            w.write_u8(2);
+            w.write_i16(6); // HP +param (v250 2-byte id + 4-byte param)
+            w.write_i32(hp_param);
+            w.write_i16(107); // Star slots
+            w.write_i32(7);
+        }
+        let b = w.into_bytes();
+        handle_dt_packet(-86, &mut Reader::new(&b), &mut st, 3000).unwrap();
+        assert!(st.trade.friend_locked, "v250 multi-item trade lock must set friend_locked=true");
+        assert_eq!(st.trade.friend_items.len(), 3);
+        assert_eq!(st.trade.friend_items[0].template_id, 555);
+        assert_eq!(st.trade.friend_items[0].options[0].param, 120_000);
+        assert_eq!(st.trade.friend_items[1].template_id, 556);
+        assert_eq!(st.trade.friend_items[2].template_id, 557);
+        assert_eq!(st.trade.friend_items[2].options[1].id, 107);
+        assert_eq!(st.trade.friend_items[2].options[1].param, 7);
     }
 
     #[test]

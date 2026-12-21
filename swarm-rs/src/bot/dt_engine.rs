@@ -228,7 +228,14 @@ impl WinDtEngine {
             }
         }
 
-        // Priority 5: Pre-camp Auto-Buy Capsule (193) & TĐLT 500p (1524 w/ TĐLT 1 prerequisite)
+        // Priority 5: Pre-camp Auto-Buy Capsule (193) & TĐLT (skipped if restarted purely to hand off gear!)
+        self.gate.sync_from_config(&self.config, now_ms);
+        if self.config.gear_give_only {
+            self.fsm_state = "GEAR".into();
+            self.status_text = "Đang giữ acc trực tuyến để giao gói trang bị...".into();
+            self.exit_clear_since_ms = 0;
+            return;
+        }
         if self.gate.runs_left(&self.config) {
             if self.tick_auto_buy_capsule(st, world, graph, nav, now_ms, out, &mut status) {
                 self.fsm_state = "BUY_CAP".into();
@@ -265,7 +272,11 @@ impl WinDtEngine {
         } else {
             format!("Xong Doanh Trại hôm nay ({}/{})", self.gate.runs, self.config.effective_max_runs())
         };
-        if self.config.exit_after_done && !self.config.gear_hold && !self.trade.is_busy(&self.config) {
+        if self.config.exit_after_done
+            && !self.config.gear_hold
+            && !self.config.gear_give_only
+            && !self.trade.is_busy(&self.config)
+        {
             if self.exit_clear_since_ms == 0 {
                 self.exit_clear_since_ms = now_ms;
             }
@@ -276,6 +287,8 @@ impl WinDtEngine {
                 events.push(BotEvent::RequestExit);
                 return;
             }
+        } else {
+            self.exit_clear_since_ms = 0;
         }
 
         self.fsm_state = "DONE".into();

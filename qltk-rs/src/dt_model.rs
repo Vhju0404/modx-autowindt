@@ -30,7 +30,7 @@ pub const SERVERS: [(&str, &str, &str, u16); 22] = [
     ("super3", "Super 3", "dragonsuper3.teamobi.com", 17001),
 ];
 
-pub const OPT_KEYS: [&str; 28] = [
+pub const OPT_KEYS: [&str; 29] = [
     "windt.f.ngoc",
     "windt.f.phu",
     "windt.f.khien",
@@ -49,6 +49,7 @@ pub const OPT_KEYS: [&str; 28] = [
     "windt.f.tdlt",
     "windt.tdlt.tier",
     "windt.tdlt.qty",
+    "windt.tdlt.ruby",
     "windt.f.muacap",
     "windt.f.clear",
     "windt.f.nogd",
@@ -81,6 +82,7 @@ pub fn default_opts() -> HashMap<String, String> {
         ("windt.f.tdlt", "1"),
         ("windt.tdlt.tier", "0"),
         ("windt.tdlt.qty", "1"),
+        ("windt.tdlt.ruby", "1"),
         ("windt.f.muacap", "1"),
         ("windt.f.clear", "1"),
         ("windt.f.nogd", "1"),
@@ -445,6 +447,7 @@ pub fn build_swarm_windt_json(
     m.insert("role".into(), serde_json::json!(acc.role));
     m.insert("runs_today".into(), serde_json::json!(acc.runs));
     m.insert("count_day".into(), serde_json::json!(acc.count_day));
+    m.insert("day_done".into(), serde_json::json!(acc.day_done));
     m.insert("won_until_ms".into(), serde_json::json!(acc.won_until_ms));
     m.insert("max_runs".into(), serde_json::json!(max_runs));
     m.insert("use_gems".into(), serde_json::json!(use_gems));
@@ -466,9 +469,11 @@ pub fn build_swarm_windt_json(
     m.insert("item_adv_ids".into(), serde_json::json!(adv_ids));
     let tdlt_tier = acc.opt("windt.tdlt.tier", g).parse::<i16>().unwrap_or(0);
     let tdlt_qty = acc.opt("windt.tdlt.qty", g).parse::<i16>().unwrap_or(1).clamp(1, 20);
+    let tdlt_ruby_only = acc.opt("windt.tdlt.ruby", g).trim() != "0";
     m.insert("use_tdlt".into(), serde_json::json!(!is_gom && !is_sub && acc.opt_bool("windt.f.tdlt", g)));
     m.insert("tdlt_tier".into(), serde_json::json!(tdlt_tier));
     m.insert("tdlt_qty".into(), serde_json::json!(tdlt_qty));
+    m.insert("tdlt_ruby_only".into(), serde_json::json!(tdlt_ruby_only));
     m.insert("buy_capsule".into(), serde_json::json!(!is_gom && !is_sub && acc.opt_bool("windt.f.muacap", g)));
     m.insert("clear_virtual_drops".into(), serde_json::json!(acc.opt_bool("windt.f.clear", g)));
     m.insert(

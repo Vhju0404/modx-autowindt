@@ -40,6 +40,8 @@ mod dt_bomb_tests;
 #[cfg(test)]
 mod dt_combat_sel_tests;
 #[cfg(test)]
+mod dt_gear_tests;
+#[cfg(test)]
 mod dt_tests;
 #[cfg(test)]
 mod flying_loot_tests;

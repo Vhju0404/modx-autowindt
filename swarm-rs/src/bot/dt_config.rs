@@ -241,6 +241,8 @@ pub struct WinDtConfig {
     pub role: String,
     pub runs_today: i32,
     pub count_day: String,
+    #[serde(rename = "day_done")]
+    pub day_done_init: bool,
     pub won_until_ms: i64,
     pub max_runs: i32,
     pub use_gems: bool,
@@ -268,6 +270,8 @@ pub struct WinDtConfig {
     /// `0` = Auto highest affordable (`1524 -> 1523 -> 521`), `521` = 30p/1 gem, `1523` = 5h/9 gems, `1524` = 500p/22 gems.
     pub tdlt_tier: i16,
     pub tdlt_qty: i16,
+    /// When true (default), strictly buy TĐLT using Hồng ngọc (`st.luong_khoa`) only — never spend Ngọc xanh (`st.luong`).
+    pub tdlt_ruby_only: bool,
     pub buy_capsule: bool,
 
     // Loot, trash & exit
@@ -317,6 +321,7 @@ impl Default for WinDtConfig {
             role: "main".into(),
             runs_today: 0,
             count_day: String::new(),
+            day_done_init: false,
             won_until_ms: 0,
             max_runs: 3,
             use_gems: true,
@@ -339,6 +344,7 @@ impl Default for WinDtConfig {
             use_tdlt: true,
             tdlt_tier: 0,
             tdlt_qty: 1,
+            tdlt_ruby_only: true,
             buy_capsule: true,
             clear_virtual_drops: true,
             drop_trash_ids: vec![

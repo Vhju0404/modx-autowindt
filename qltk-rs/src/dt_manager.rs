@@ -10,11 +10,9 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use crate::captcha::{check_key as captcha_check_key, solve_base64 as captcha_solve_b64, CheckResult};
+use crate::captcha::solve_base64 as captcha_solve_b64;
 use crate::dt_dispatch::{CampDispatch, DispatchTickOut, GearPlan, GomCoordinator, WinDtBatch};
-use crate::dt_model::{
-    build_swarm_windt_json, dt_today_key, now_unix_ms, server_info, DtDirectives,
-};
+use crate::dt_model::{build_swarm_windt_json, dt_today_key, now_unix_ms, server_info};
 use crate::dt_parser::{resolve_swarm_proxy_uri, DtStore};
 use crate::dt_snapshot::{
     build_bag_json_inner, build_live_views, build_state_json_inner, export_nr_csv_inner,
@@ -154,6 +152,11 @@ impl DtManager {
                     a.warn = format!("Acc phụ lỗi ({}) -> tự tắt dùng acc phụ", why);
                 }
             }
+            for (aid, why) in &out.gear_warns {
+                if let Some(a) = state.accounts.iter_mut().find(|a| &a.id == aid) {
+                    a.warn = why.clone();
+                }
+            }
 
             let mut cmds: Vec<(String, Value)> = Vec::new();
             let packs_snapshot = state.gear_packs.clone();
@@ -172,7 +175,7 @@ impl DtManager {
                     cmds.push((acc.id.clone(), cfg_json));
                 }
             }
-            let dirty = out.gear_packs_dirty || !out.disable_sub_fallback.is_empty();
+            let dirty = out.gear_packs_dirty || !out.disable_sub_fallback.is_empty() || !out.gear_warns.is_empty();
             (out, cmds, dirty)
         };
 
@@ -185,8 +188,11 @@ impl DtManager {
         for sid in out.stop_ids {
             self.stop_account(&sid);
         }
+        let mut launched_seen = std::collections::HashSet::new();
         for lid in out.launch_ids {
-            let _ = self.start_account(&lid).await;
+            if launched_seen.insert(lid.clone()) {
+                let _ = self.start_account(&lid).await;
+            }
         }
     }
 
@@ -213,9 +219,13 @@ impl DtManager {
             };
             let (sv_id, _, host, port) = server_info(acc.server);
             let has_pack = g.state.gear_packs.iter().any(|p| !p.items.is_empty());
-            let windt_json =
-                build_swarm_windt_json(&acc, &g.state.global, &DtDirectives::default(), has_pack);
+            let views = build_live_views(&g);
+            let init_dir = g.gear.initial_directives(id, &g.state.gear_packs, &views);
+            let windt_json = build_swarm_windt_json(&acc, &g.state.global, &init_dir, has_pack);
             let rt = g.rt.entry(id.to_string()).or_default();
+            if rt.running {
+                return Ok(());
+            }
             rt.running = true;
             rt.queued = false;
             rt.last_directives = None;
@@ -413,155 +423,6 @@ impl DtManager {
     pub fn export_nr_csv(&self) -> (String, String) {
         let g = self.inner.lock().unwrap();
         export_nr_csv_inner(&g)
-    }
-
-    pub fn open_native_viewer(&self, id: &str) -> Result<(), String> {
-        let title = {
-            let g = self.inner.lock().unwrap();
-            g.state
-                .accounts
-                .iter()
-                .find(|a| a.id == id)
-                .map(|a| format!("MODX-DT | {} ({})", a.user, a.server_name()))
-                .unwrap_or_else(|| format!("MODX-DT | {}", id))
-        };
-        let hub_c = self.hub.clone();
-        self.viewers.open_viewer(
-            id,
-            &title,
-            self.hub_port,
-            560,
-            380,
-            "grid",
-            true,
-            Arc::new(move |aid, _| {
-                let _ = hub_c.send_cmd(&aid, "viewer_detach", None);
-            }),
-        )?;
-        Ok(())
-    }
-
-    pub fn arrange_native_viewers(&self) {
-        let hwnds = self.viewers.visible_hwnds_ordered();
-        util::arrange_grid_with_options(&hwnds, 560, 380, true);
-    }
-
-    pub fn detach_web_live(&self, id: &str) {
-        if !id.is_empty() && !self.hub.has_viewers(id) {
-            let _ = self.hub.send_cmd(id, "viewer_detach", None);
-        }
-    }
-
-    pub fn send_live_input(&self, body: &Value) {
-        let id = json_str(body.get("id"));
-        let ty = json_str(body.get("type"));
-        if id.is_empty() {
-            return;
-        }
-        match ty.as_str() {
-            "click" | "down" => {
-                let x = parse_json_i32(body.get("x"), 0);
-                let y = parse_json_i32(body.get("y"), 0);
-                let _ = self
-                    .hub
-                    .send_cmd(&id, "viewer_click_move", Some(json!({ "x": x, "y": y })));
-            }
-            "npc" => {
-                let nid = parse_json_i32(body.get("npc_id"), 0);
-                let _ = self
-                    .hub
-                    .send_cmd(&id, "viewer_click_npc", Some(json!({ "npc_id": nid })));
-            }
-            "menu" => {
-                let nid = parse_json_i32(body.get("npc_id"), 0);
-                let sel = parse_json_i32(body.get("select"), 0);
-                let _ = self.hub.send_cmd(
-                    &id,
-                    "viewer_menu",
-                    Some(json!({ "npc_id": nid, "select": sel })),
-                );
-            }
-            "skill" => {
-                let tpl = parse_json_i32(body.get("tpl_id"), 0);
-                let _ = self.hub.send_cmd(&id, "viewer_use_skill", Some(json!({ "tpl_id": tpl })));
-            }
-            "bean" => {
-                let _ = self.hub.send_cmd(&id, "viewer_eat_bean", None);
-            }
-            "use_item" => {
-                let idx = parse_json_i32(body.get("index"), 0);
-                let _ = self.hub.send_cmd(&id, "viewer_use_item", Some(json!({ "index": idx })));
-            }
-            "zone" => {
-                let z = parse_json_i32(body.get("zone_id"), -1);
-                let _ = self.hub.send_cmd(&id, "switch_zone", Some(json!({ "zone_id": z })));
-            }
-            "pause" => {
-                let _ = self.hub.send_cmd(&id, "pause", None);
-            }
-            "resume" => {
-                let _ = self.hub.send_cmd(&id, "resume", None);
-            }
-            "flag" => {
-                let fl = parse_json_i32(body.get("flag"), 8);
-                let _ = self.hub.send_cmd(&id, "set_flag", Some(json!({ "flag": fl })));
-            }
-            "chat" => {
-                let txt = json_str(body.get("text"));
-                if !txt.is_empty() {
-                    let _ = self.hub.send_cmd(&id, "viewer_chat", Some(json!({ "text": txt })));
-                }
-            }
-            _ => {}
-        }
-    }
-
-    pub fn trim_ram(&self) -> Value {
-        util::trim_self_working_set();
-        for (pid, _) in self.shards.shard_pids_with_counts() {
-            util::trim_process_working_set(pid);
-        }
-        let mut g = self.inner.lock().unwrap();
-        g.trims += 1;
-        let qltk_mb = util::get_process_memory_kb(std::process::id()).0 / 1024;
-        let sw_mb = self.shards.total_memory_kb() / 1024;
-        json!({ "ok": true, "qltkRamMb": qltk_mb, "swarmRamMb": sw_mb, "goRamMb": qltk_mb, "jvmRamMb": sw_mb })
-    }
-
-    pub async fn check_captcha(&self, body: &Value) -> Value {
-        let mut url = json_str(body.get("url"));
-        let mut key = json_str(body.get("api_key"));
-        if url.is_empty() || key.is_empty() {
-            let g = self.inner.lock().unwrap();
-            if url.is_empty() {
-                url = g
-                    .state
-                    .global
-                    .get_str("cap.url", "https://antibug.online/api/solve-text");
-            }
-            if key.is_empty() {
-                key = g.state.global.get_str("cap.key", "");
-            }
-        }
-        let res = tokio::task::spawn_blocking(move || captcha_check_key(&url, &key))
-            .await
-            .unwrap_or_else(|_| CheckResult {
-                alive: false,
-                status: "error".into(),
-                message: "Lỗi kiểm tra captcha".into(),
-                detail: String::new(),
-                latency_ms: 0,
-                protocol: String::new(),
-            });
-        json!({
-            "ok": true,
-            "alive": res.alive,
-            "status": res.status,
-            "message": res.message,
-            "detail": res.detail,
-            "latency_ms": res.latency_ms,
-            "protocol": res.protocol,
-        })
     }
 }
 

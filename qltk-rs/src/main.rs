@@ -3,8 +3,10 @@
 mod captcha;
 mod dt_crud;
 mod dt_dispatch;
+mod dt_gear_plan;
 mod dt_http;
 mod dt_manager;
+mod dt_manager_ops;
 mod dt_model;
 mod dt_parser;
 mod dt_snapshot;

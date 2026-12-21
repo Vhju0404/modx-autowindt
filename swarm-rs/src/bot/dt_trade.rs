@@ -25,6 +25,9 @@ pub struct DtTradeEngine {
     pub(crate) gear_locked: bool,
     pub(crate) gear_confirmed: bool,
     pub(crate) gear_trade_closed_seq: u64,
+    pub(crate) gear_last_trade_opened_ms: i64,
+    pub(crate) gear_no_room_since_ms: i64,
+    pub(crate) gear_equip_tries: u8,
     pub(crate) gear_invites: u8,
     pub(crate) gear_zone_tries: u8,
     pub(crate) gear_wear_last_ms: i64,
@@ -40,6 +43,7 @@ pub struct DtTradeEngine {
     gom_locked: bool,
     gom_confirmed: bool,
     gom_trade_closed_seq: u64,
+    gom_last_trade_opened_ms: i64,
     gom_last_ms: i64,
     gom_invites: u8,
     gom_zone_tries: u8,
@@ -55,11 +59,15 @@ impl DtTradeEngine {
         self.gear_put_done = false;
         self.gear_locked = false;
         self.gear_confirmed = false;
+        self.gear_last_trade_opened_ms = 0;
+        self.gear_no_room_since_ms = 0;
+        self.gear_equip_tries = 0;
         self.gear_invites = 0;
         self.gear_zone_tries = 0;
         self.gom_put_done = false;
         self.gom_locked = false;
         self.gom_confirmed = false;
+        self.gom_last_trade_opened_ms = 0;
         self.gom_invites = 0;
         self.gom_zone_tries = 0;
         self.gom_box_opened_ms = 0;
@@ -283,6 +291,16 @@ impl DtTradeEngine {
                 }
                 self.giv_r = format!("4|0|{}|{}|{}", st.zone_id, st.cx, st.cy);
                 if st.trade.open {
+                    if st.trade.opened_ms != self.gom_last_trade_opened_ms {
+                        self.gom_last_trade_opened_ms = st.trade.opened_ms;
+                        self.gom_locked = false;
+                        self.gom_confirmed = false;
+                    }
+                    if now_ms - st.trade.opened_ms >= 25_000 && now_ms - self.gom_last_ms >= 1_000 {
+                        out.push(tx::trade_cancel());
+                        self.gom_last_ms = now_ms;
+                        return true;
+                    }
                     if st.trade.friend_locked && !self.gom_locked && now_ms - self.gom_last_ms >= 450 {
                         let valid = st.trade.friend_money == 0
                             && !st.trade.friend_items.is_empty()
@@ -305,20 +323,29 @@ impl DtTradeEngine {
                     *status_out = format!("GOM đang giao dịch nhận NR (serial #{})", serial);
                     return true;
                 }
-                if self.gom_confirmed && st.trade.closed_seq != self.gom_trade_closed_seq {
-                    self.giv_done = format!("{}|1|nhận xong", serial);
+                if st.trade.closed_seq != self.gom_trade_closed_seq {
+                    self.gom_trade_closed_seq = st.trade.closed_seq;
+                    let was_confirmed = self.gom_confirmed;
                     self.gom_confirmed = false;
                     self.gom_locked = false;
-                    *status_out = "GOM đã nhận Ngọc Rồng xong".into();
-                    return true;
+                    if was_confirmed {
+                        self.giv_done = format!("{}|1|nhận xong", serial);
+                        *status_out = "GOM đã nhận Ngọc Rồng xong".into();
+                        return true;
+                    }
                 }
-                // Invite sender if present in zone
+                // Invite sender if present in zone (never permanently stop retrying after 6 attempts!)
                 if let Some(peer) = st.others.iter().find(|c| c.char_id == sender_cid).cloned() {
+                    let invite_cd = if self.gom_invites > 0 && self.gom_invites % 3 == 0 {
+                        10_000
+                    } else {
+                        4_500
+                    };
                     if (st.cx - peer.x).abs() > 60 || (st.cy - peer.y).abs() > 60 {
                         crate::world::xmap::move_toward(st, peer.x, peer.y, 96, false, now_ms, &mut self.gom_last_ms, out);
-                    } else if self.gom_invites < 6 && (self.gom_last_ms == 0 || now_ms - self.gom_last_ms >= 4_000) {
+                    } else if self.gom_last_ms == 0 || now_ms - self.gom_last_ms >= invite_cd {
                         out.push(tx::trade_invite(sender_cid));
-                        self.gom_invites += 1;
+                        self.gom_invites = self.gom_invites.wrapping_add(1);
                         self.gom_last_ms = now_ms;
                     }
                     *status_out = format!("GOM mời giao dịch {}...", peer.name);
@@ -387,6 +414,17 @@ impl DtTradeEngine {
         }
 
         if st.trade.open {
+            if st.trade.opened_ms != self.gom_last_trade_opened_ms {
+                self.gom_last_trade_opened_ms = st.trade.opened_ms;
+                self.gom_put_done = false;
+                self.gom_locked = false;
+                self.gom_confirmed = false;
+            }
+            if now_ms - st.trade.opened_ms >= 25_000 && now_ms - self.gom_last_ms >= 1_000 {
+                out.push(tx::trade_cancel());
+                self.gom_last_ms = now_ms;
+                return true;
+            }
             self.giv_s = format!("14|0|{}|0", st.zone_id);
             if !self.gom_put_done && now_ms - st.trade.opened_ms >= 750 && now_ms - self.gom_last_ms >= 350 {
                 let mut sent_stacks = 0usize;

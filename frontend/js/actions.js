@@ -25,6 +25,8 @@ function fillFeaturesForm(g) {
   setChk("f_tdlt", "windt.f.tdlt");
   setVal("f_tdlt_tier", "windt.tdlt.tier", "0");
   setVal("f_tdlt_qty", "windt.tdlt.qty", "1");
+  const tdltRubyEl = document.getElementById("f_tdlt_ruby");
+  if (tdltRubyEl) tdltRubyEl.checked = g["windt.tdlt.ruby"] !== "0";
   setChk("f_muacap", "windt.f.muacap");
   setChk("f_clear", "windt.f.clear");
   setChk("f_nogd", "windt.f.nogd");
@@ -62,6 +64,7 @@ async function saveFeaturesConfig(forceAll) {
     "windt.f.tdlt": b("f_tdlt"),
     "windt.tdlt.tier": v("f_tdlt_tier"),
     "windt.tdlt.qty": v("f_tdlt_qty") || "1",
+    "windt.tdlt.ruby": b("f_tdlt_ruby"),
     "windt.f.muacap": b("f_muacap"),
     "windt.f.clear": b("f_clear"),
     "windt.f.nogd": b("f_nogd"),

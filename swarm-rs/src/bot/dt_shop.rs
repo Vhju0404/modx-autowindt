@@ -209,9 +209,15 @@ impl WinDtEngine {
             return false;
         }
         let mins = total_tdlt_minutes(st);
-        let total_gem = st.luong + st.luong_khoa;
+        // TeaMobi `buy_item(1, ...)` deducts Hồng ngọc (`luong_khoa`) first, then Ngọc xanh (`luong`).
+        // When `tdlt_ruby_only` is enabled, strictly cap budget to `st.luong_khoa` so Ngọc xanh is NEVER spent!
+        let budget = if self.config.tdlt_ruby_only {
+            st.luong_khoa.max(0)
+        } else {
+            st.luong.max(0).saturating_add(st.luong_khoa.max(0))
+        };
         let target_qty = self.config.tdlt_qty.clamp(1, 20);
-        let Some((target_tpl, min_cost, label)) = resolve_tdlt_target(self.config.tdlt_tier, total_gem) else {
+        let Some((target_tpl, min_cost, label)) = resolve_tdlt_target(self.config.tdlt_tier, budget) else {
             self.buying_tdlt = false;
             self.tdlt_bought_trip = 0;
             return false;
@@ -258,18 +264,21 @@ impl WinDtEngine {
             if now_ms - self.buy_action_ms >= 900 {
                 // TeaMobi requires owning at least 1 TĐLT card before buying TĐLT 2/3 in some versions -> buy 521 first if affordable
                 let has_any_tdlt = count_tdlt_cards(st) > 0;
-                if !has_any_tdlt && target_tpl != TDLT1_TPL && total_gem >= min_cost + 1 {
+                if !has_any_tdlt && target_tpl != TDLT1_TPL && budget >= min_cost + 1 {
                     if let Some(t1) = st.shop_items.iter().find(|it| it.template_id == TDLT1_TPL) {
-                        let bt = if t1.buy_gold > 0 { 1 } else { 0 };
-                        out.push(tx::buy_item(bt, t1.template_id, 1));
-                        self.buy_action_ms = now_ms;
-                        *status_out = format!("Mua TĐLT 1 mở khóa {}...", label);
-                        return true;
+                        let t1_cost = if t1.buy_gold > 0 { t1.buy_gold } else { 1 };
+                        if budget >= t1_cost {
+                            let bt = if t1.buy_gold > 0 { 1 } else { 0 };
+                            out.push(tx::buy_item(bt, t1.template_id, 1));
+                            self.buy_action_ms = now_ms;
+                            *status_out = format!("Mua TĐLT 1 mở khóa {}...", label);
+                            return true;
+                        }
                     }
                 }
                 if let Some(it) = st.shop_items.iter().find(|it| it.template_id == target_tpl) {
                     let cost = if it.buy_gold > 0 { it.buy_gold } else { min_cost };
-                    if total_gem < cost {
+                    if budget < cost {
                         self.last_tdlt_buy_ms = now_ms;
                         self.buying_tdlt = false;
                         self.tdlt_bought_trip = 0;
